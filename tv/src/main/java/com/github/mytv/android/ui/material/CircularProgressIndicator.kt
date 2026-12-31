@@ -19,10 +19,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
@@ -34,30 +36,79 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.max
 
-/** M3E LoadingIndicator（形状变换）；默认 primary。低性能为静态弧。 */
+/** Refined 40dp Apple TV-style clockwise comet loading ring (replaces M3E morphing blob). */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ProgressIndicator(
     modifier: Modifier = Modifier,
-    color: Color = MaterialTheme.colorScheme.primary,
+    color: Color = Color.White,
 ) {
-    if (DevicePerformance.isLowPerformance) {
-        // Static 270-degree arc for low-performance — no infinite animation
-        val trackColor = LocalDynamicCinemaTokens.current.surfaces.content
-        Canvas(
-            modifier
-                .progressSemantics()
-                .size(CircularIndicatorDiameter)
-        ) {
-            val stroke = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
-            drawCircularIndicatorTrack(trackColor, stroke)
-            drawCircularIndicator(-90f, 270f, color, stroke)
-        }
+    val transition = rememberInfiniteTransition("apple_spinner")
+    val angle = if (DevicePerformance.isLowPerformance) {
+        null
     } else {
-        LoadingIndicator(
-            modifier = modifier,
-            color = color,
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 900, easing = LinearEasing)
+            ),
+            label = "spinner_angle",
         )
+    }
+    Canvas(
+        modifier
+            .progressSemantics()
+            .size(40.dp)
+    ) {
+        val strokePx = 3.dp.toPx()
+        val inset = strokePx / 2f + 1.dp.toPx()
+        val arcSize = Size(size.width - inset * 2, size.height - inset * 2)
+        val topLeft = Offset(inset, inset)
+        val center = Offset(size.width / 2f, size.height / 2f)
+
+        // Subtle dark contrast halo + frosted translucent track
+        drawArc(
+            color = Color.Black.copy(alpha = 0.24f),
+            startAngle = 0f,
+            sweepAngle = 360f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = strokePx + 2.dp.toPx()),
+        )
+        drawArc(
+            color = color.copy(alpha = 0.22f),
+            startAngle = 0f,
+            sweepAngle = 360f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = strokePx),
+        )
+
+        val sweepBrush = Brush.sweepGradient(
+            0.00f to color.copy(alpha = 0f),
+            0.04f to color.copy(alpha = 0f),
+            0.38f to color.copy(alpha = 0.35f),
+            0.68f to color.copy(alpha = 0.88f),
+            0.75f to color,
+            0.82f to color,
+            0.92f to color.copy(alpha = 0f),
+            1.00f to color.copy(alpha = 0f),
+            center = center,
+        )
+        rotate(degrees = angle?.value ?: 0f, pivot = center) {
+            drawArc(
+                brush = sweepBrush,
+                startAngle = 10f,
+                sweepAngle = 260f,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = strokePx, cap = StrokeCap.Round),
+            )
+        }
     }
 }
 

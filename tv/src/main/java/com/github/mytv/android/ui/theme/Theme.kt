@@ -67,12 +67,10 @@ fun MyTvTheme(
     }
 
     val colorScheme = remember(isInDarkTheme, themeColorProvider) {
-        if(themeColorProvider == 2){
+        if (themeColorProvider == 2) {
             if (isInDarkTheme) pureDarkScheme else pureLightScheme
-        } else if (supportsDynamic) {
-            if (isInDarkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         } else {
-            if (isInDarkTheme) darkScheme else lightExpressiveScheme
+            if (isInDarkTheme) appleCinemaDarkScheme else aerialCeramicLightScheme
         }
     }
 

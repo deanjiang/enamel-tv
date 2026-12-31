@@ -18,13 +18,14 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import com.github.mytv.android.ui.material.Surface
+import com.github.mytv.android.ui.neu.NeuPalette
 import com.github.mytv.android.ui.theme.LocalDynamicCinemaTokens
 
 /** 快捷操作按钮内边距：列表起点据此左移，让第一个图标与上方台标左缘对齐 */
 internal val QuickOpBtnHorizontalPadding = 16.dp
 
 /**
- * 快捷操作按钮：视频浮层上的独立按钮，只有图标与文字、没有底色；聚焦是焦点胶囊（浮层里唯一的框），不缩放。
+ * 快捷操作按钮：Apple TV 深色磨砂浮层上的胶囊按钮，静止白字，聚焦为纯白高光胶囊。
  */
 @Composable
 fun QuickOpBtn(
@@ -35,7 +36,6 @@ fun QuickOpBtn(
     onLongSelect: () -> Unit = {},
 ) {
     val dynamicCinema = LocalDynamicCinemaTokens.current
-    val videoOverlay = dynamicCinema.videoOverlay
 
     CompositionLocalProvider(LocalTextStyle provides MaterialTheme.typography.labelLarge) {
         Surface(
@@ -43,11 +43,13 @@ fun QuickOpBtn(
             onSelect = onSelect,
             onLongSelect = onLongSelect,
             shape = dynamicCinema.shapes.pill,
-            color = Color.Transparent,
-            contentColor = videoOverlay.content,
-            focusedColor = videoOverlay.focus.container,
-            pressedColor = videoOverlay.focus.container,
-            focusedBorder = videoOverlay.focus.borderStroke,
+            color = Color.White.copy(alpha = 0.08f),
+            contentColor = NeuPalette.HudLabel,
+            focusedColor = Color.White,
+            focusedContentColor = NeuPalette.Label,
+            pressedColor = Color.White.copy(alpha = 0.9f),
+            pressedContentColor = NeuPalette.Label,
+            focusedBorder = null,
         ) {
             Row(
                 modifier = Modifier

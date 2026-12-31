@@ -1,20 +1,51 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Adaptive-icon foreground: the series screen frame and the 电视直播 symbol. Generated from my-series-brand/index.html by my-series-brand/tools/build_assets.py; do not edit by hand. -->
+<!-- Modern minimalist OLED TV mark: slim white bezel, luminous OLED glass, sculpted stand & Coral live dot -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Sculpted minimalist stand neck -->
     <path
-        android:pathData="M39,34.5H69A9.5,9.5 0 0 1 78.5,44V64A9.5,9.5 0 0 1 69,73.5H39A9.5,9.5 0 0 1 29.5,64V44A9.5,9.5 0 0 1 39,34.5Z"
-        android:strokeColor="#FFCCDEFF"
-        android:strokeWidth="5"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round" />
+        android:fillColor="#FFC4D1E2"
+        android:pathData="M52.1,69.5H55.9V75.2H52.1Z" />
+    <!-- Sculpted minimalist stand base -->
     <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M44.68,46.74Q44.68,43 47.95,44.82L61.21,52.18Q64.48,54 61.21,55.82L47.95,63.18Q44.68,65 44.68,61.26Z" />
+        android:fillColor="#FFF4F7FC"
+        android:pathData="M43.8,74.0H64.2A1.2,1.2 0 0 1 65.4,75.2V75.2A1.2,1.2 0 0 1 64.2,76.4H43.8A1.2,1.2 0 0 1 42.6,75.2V75.2A1.2,1.2 0 0 1 43.8,74.0Z" />
+    <!-- Razor-thin satin-white TV bezel -->
     <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M65,44.5a3.5,3.5 0 1 0 7,0a3.5,3.5 0 1 0 -7,0Z" />
+        android:fillColor="#FFF6F8FC"
+        android:pathData="M29.2,30.0H78.8A6.2,6.2 0 0 1 85.0,36.2V64.2A6.2,6.2 0 0 1 78.8,70.4H29.2A6.2,6.2 0 0 1 23.0,64.2V36.2A6.2,6.2 0 0 1 29.2,30.0Z" />
+    <!-- Vivid luminous OLED display glass -->
+    <path android:pathData="M29.6,31.9H78.4A4.7,4.7 0 0 1 83.1,36.6V63.8A4.7,4.7 0 0 1 78.4,68.5H29.6A4.7,4.7 0 0 1 24.9,63.8V36.6A4.7,4.7 0 0 1 29.6,31.9Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="25"
+                android:startY="32"
+                android:endX="83"
+                android:endY="69"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#FF4A94FF" />
+                <item android:offset="0.52" android:color="#FF314CD8" />
+                <item android:offset="1.0" android:color="#FF1E29A8" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Delicate glass sheen across upper-left -->
+    <path
+        android:fillColor="#1AFFFFFF"
+        android:pathData="M29.6,31.9H54.5L38.0,68.5H29.6A4.7,4.7 0 0 1 24.9,63.8V36.6A4.7,4.7 0 0 1 29.6,31.9Z" />
+    <!-- Signature Apple Coral live indicator dot -->
+    <path
+        android:fillColor="#55E85B3A"
+        android:pathData="M73.8,38.2a3.3,3.3 0 1 0 6.6,0a3.3,3.3 0 1 0 -6.6,0Z" />
+    <path
+        android:fillColor="#FFF26240"
+        android:pathData="M75.0,38.2a2.1,2.1 0 1 0 4.2,0a2.1,2.1 0 1 0 -4.2,0Z" />
+    <!-- Crisp pure-white rounded play glyph -->
+    <path
+        android:fillColor="#FAFFFFFF"
+        android:pathData="M49.6,45.2Q49.6,42.7 51.8,43.9L60.8,48.9Q63.0,50.2 60.8,51.5L51.8,56.5Q49.6,57.7 49.6,55.2Z" />
 </vector>

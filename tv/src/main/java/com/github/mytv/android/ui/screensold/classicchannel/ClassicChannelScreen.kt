@@ -5,6 +5,7 @@ import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.VectorConverter
+import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -14,10 +15,23 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
+import com.github.mytv.android.ui.neu.NeuPalette
+import com.github.mytv.android.ui.neu.neuInset
+import com.github.mytv.android.ui.neu.neuPanel
+import com.github.mytv.android.ui.screensold.components.LocalCeramicSurface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -267,33 +281,31 @@ fun ClassicChannelScreen(
             }
         )
     }
-    var focusedChannel by remember {
+    val initialFocusedChannel = remember {
         val focusedGroupChannels = when (focusedChannelGroup) {
             ClassicPanelScreenFavoriteChannelGroup -> favoriteList
             ClassicPanelScreenHistoryChannelGroup -> historyList
             else -> focusedChannelGroup.channelList
         }
-        mutableStateOf(
-            if (initCurrentGroupIdx >= 0) {
-                currentChannel
-            } else {
-                focusedGroupChannels.firstOrNull { it.name == currentChannel.name }
-                    ?: focusedGroupChannels.firstOrNull()
-                    ?: Channel()
-            }
-        )
+        if (initCurrentGroupIdx >= 0) {
+            currentChannel
+        } else {
+            focusedGroupChannels.firstOrNull { it.name == currentChannel.name }
+                ?: focusedGroupChannels.firstOrNull()
+                ?: Channel()
+        }
     }
+    // 切换分组时才更新列表初始焦点，同组内上下移动焦点只更新 focusedChannelState，
+    // 避免整棵 ClassicChannelScreen 与频道列表在每次按上下键时全量重组。
+    var groupInitialChannel by remember { mutableStateOf(initialFocusedChannel) }
+    val focusedChannelState = remember { mutableStateOf(initialFocusedChannel) }
     var channelGroupListInitialFocusPending by remember { mutableStateOf(false) }
     var channelListInitialFocusPending by remember { mutableStateOf(true) }
     var epgListVisible by remember { mutableStateOf(false) }
     // 打开面板时先出外壳（遮罩/分组栏/占位），频道列表延后一帧再组合：
     // 行内的逐频道 EPG 匹配、台标与焦点申请是大头，拆出首帧后 OK→面板可见明显提前。
     // 频道列表宽度固定 280dp，用等宽占位保证首帧布局不跳。
-    var channelListReady by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        withFrameNanos { }
-        channelListReady = true
-    }
+    var channelListReady by remember { mutableStateOf(true) }
     // 节目单面板过渡状态：右键展开后需等展开动画真正结束（布局稳定）再请求节目焦点，
     // 否则焦点会在动画中被裁剪的布局里交接失败，导致整个面板丢焦点。
     val epgListTransitionState = remember { MutableTransitionState(epgListVisible) }
@@ -316,28 +328,12 @@ fun ClassicChannelScreen(
     var startScrimWidthPx by remember { mutableIntStateOf(0) }
     var channelListWidth by remember { mutableIntStateOf(0) }
     var epgListIsFocused by remember { mutableStateOf(false) }
-    val showSourceListFeature = Configs.uiClassicShowSourceList
-    // 与 Visibility 判定一致：低端机/API<29 无面板动画，无需等待过渡结束。
-    // 源面板与节目单面板（animateLevel 5）共用此判定，展开/收起交接焦点时都要等动画结束。
+    // 固定三栏 Aerial Ceramic 布局（24 + 168 + 20 + 312 + 20 + 340 + 24 = 908dp <= 960dp），
+    // 三栏无需水平滑动即可完整同屏显示！
+    val showSourceListFeature = Configs.uiClassicShowSourceList && iptvSourceListProvider().size > 1
     val panelAnimated =
         android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q && !performanceMode
-
-    // 目标偏移依赖分组栏/频道栏宽度与节目单焦点：只在动画协程或布局阶段读取。onSizeChanged 写宽度、
-    // 焦点在频道列与节目单之间进出时不再重组整个选台面板。
-    val targetOffsetProvider = {
-        if (epgListVisible) {
-            if (epgListIsFocused) -groupWidth - channelListWidth else -groupWidth
-        } else 0
-    }
-    val offsetXPx by if (performanceMode) {
-        remember { derivedStateOf(targetOffsetProvider) }
-    } else {
-        val animatable = remember { Animatable(0, Int.VectorConverter) }
-        LaunchedEffect(animatable) {
-            snapshotFlow(targetOffsetProvider).collectLatest { animatable.animateTo(it, tween()) }
-        }
-        animatable.asState()
-    }
+    val offsetXPx = 0
 
     fun saveLastSelectedGroupName(name: String) {
         Configs.classicPanelLastSelectedGroupName = name
@@ -354,23 +350,14 @@ fun ClassicChannelScreen(
     fun focusFirstAvailableChannel(group: ChannelGroup) {
         val channels = channelListForGroup(group)
         val currentChannelName = currentChannelProvider().name
-        focusedChannel = channels.firstOrNull { it.name == currentChannelName }
+        val target = channels.firstOrNull { it.name == currentChannelName }
             ?: channels.firstOrNull()
             ?: Channel()
+        groupInitialChannel = target
+        focusedChannelState.value = target
     }
 
     val showChannelInfoFeature = Configs.uiClassicShowChannelInfo
-
-    // 右上角时间先画，选台面板叠在它上面；节目单展开时面板伸到时间底下，时间直接收起，免得被面板渐变盖掉一半。
-    // 右下角显示当前频道信息时已有频道号，时间这里不再重复
-    Visibility(
-        { !epgAlways && !epgListVisible },
-        animateLevel = 5,
-    ) {
-        ChannelScreenTopRight(
-            channelNumberProvider = { if (showChannelInfoFeature) "" else currentChannelProvider().no },
-        )
-    }
 
     ClassicChannelScreenWrapper(
         modifier = modifier.offset { IntOffset(x = offsetXPx, y = 0) },
@@ -379,291 +366,258 @@ fun ClassicChannelScreen(
         onScrimWidthChanged = { startScrimWidthPx = it },
         onClose = onClose,
     ) {
-        Row {
-            // 订阅源列表与“←”提示互斥，共用一个槽位（Box 取两者较宽者）。并排放时，打开订阅源后提示在退场动画
-            // 期间仍占着布局，两栏之间多出提示那 28dp 的空隙，动画结束后分组栏和频道栏再整体左跳。
-            Box {
-                Visibility(
-                    { sourceListVisible && showSourceListFeature },
-                    animateLevel = 5,
-                    transitionState = sourceListTransitionState,
-                ) {
-                    ClassicIptvSourceItemList(
-                        modifier = Modifier
-                            .focusProperties {
-                                onExit = { 
-                                    val direction = requestedFocusDirection
-                                    if (direction != FocusDirection.Right || previewChannelGroupList == emptyChannelGroupList) {
-                                        cancelFocusChange()
-                                    }
-                                }
-                            },
-                        iptvSourceListProvider = iptvSourceListProvider,
-                        currentIptvSourceProvider = currentIptvSourceProvider,
-                        onIptvSourceFocused = { source ->
-                            if (previewIptvSource != source) {
-                                previewIptvSource = source
-                                val request = IptvSourcePreviewRequest(source, Configs.iptvSourceCacheTime)
-                                previewRequests.select(
-                                    request,
-                                    onLoading = {
-                                        loadedPreview = null
-                                        previewChannelGroupList = emptyChannelGroupList
-                                    },
-                                    onLoaded = { result ->
-                                        if (iptvSourceListProvider().any { it == source }) {
-                                            loadedPreview = result
-                                            previewChannelGroupList = result.channels
-                                            sourceSelectionTargetGroupIndex(result.channels) { it.name != channel_empty_string }
-                                                ?.let { focusedChannelGroup = result.channels[it] }
+        CompositionLocalProvider(
+            LocalContentColor provides NeuPalette.Label,
+            LocalCeramicSurface provides true,
+        ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            // 订阅源列表仅在配置了多个源且开关启用时显示
+            if (showSourceListFeature) {
+                Box {
+                    Visibility(
+                        { sourceListVisible },
+                        animateLevel = 5,
+                        transitionState = sourceListTransitionState,
+                    ) {
+                        CeramicOverlayColumnPanel(
+                            title = stringResource(R.string.ui_channel_view_source),
+                            width = 160.dp,
+                        ) {
+                            ClassicIptvSourceItemList(
+                                modifier = Modifier
+                                    .focusProperties {
+                                        onExit = {
+                                            val direction = requestedFocusDirection
+                                            if (direction != FocusDirection.Right || previewChannelGroupList == emptyChannelGroupList) {
+                                                cancelFocusChange()
+                                            }
                                         }
                                     },
-                                    onFailure = { previewChannelGroupList = emptyChannelGroupList },
-                                )
-                            }
-                        },
-                        onIptvSourceSelected = {
-                            // 该源尚未加载完成时，分组列表只有占位项，此时收起源面板会让焦点无处可去。
-                            // 直接忽略确认键，等加载完成后再按。
-                            if (previewChannelGroupList == emptyChannelGroupList) return@ClassicIptvSourceItemList
-                            sourceListVisible = false
-                            coroutineScope.launch {
-                                if (panelAnimated) {
-                                    // 等源面板退出动画结束、布局稳定后再请求分组焦点，避免与收起动画竞争丢焦点。
-                                    snapshotFlow {
-                                        // 动画结束判定：当前状态已收敛到目标态且没有正在运行的动画。
-                                        sourceListTransition.currentState == false &&
-                                            sourceListTransition.currentState == sourceListTransition.targetState &&
-                                            !sourceListTransition.isRunning
-                                    }.filter { it }.first()
-                                } else {
-                                    // 无动画路径：等一帧让源面板退出组合后再请求焦点。
-                                    withFrameNanos { }
-                                }
-                                channelGroupListInitialFocusPending = true
-                            }
-                        },
-                        onUserAction = { screenAutoCloseState.active() },
-                    )
-                }
-
-                Visibility(
-                    { !sourceListVisible && showSourceListFeature },
-                    animateLevel = 5,
-                ) {
-                    ClassicPanelScreenShowSourceTip(
-                        modifier = Modifier
-                            .padding(horizontal = 4.dp)
-                            .focusable(),
-                        onTap = { sourceListVisible = true },
-                    )
-                }
-            }
-
-            ClassicChannelGroupItemList(
-                modifier = Modifier
-                    .onSizeChanged { groupWidth = it.width }
-                    .focusProperties {
-                        onExit = {
-                            val direction = requestedFocusDirection
-                            when {
-                                !sourceListVisible && direction == FocusDirection.Left && showSourceListFeature -> {
-                                    sourceListVisible = true
-                                    cancelFocusChange()
-                                }
-                                direction == FocusDirection.Left && !showSourceListFeature -> {
-                                    cancelFocusChange()
-                                }
-                                sourceListVisible && direction == FocusDirection.Right -> {
+                                iptvSourceListProvider = iptvSourceListProvider,
+                                currentIptvSourceProvider = currentIptvSourceProvider,
+                                onIptvSourceFocused = { source ->
+                                    if (previewIptvSource != source) {
+                                        previewIptvSource = source
+                                        val request = IptvSourcePreviewRequest(source, Configs.iptvSourceCacheTime)
+                                        previewRequests.select(
+                                            request,
+                                            onLoading = {
+                                                loadedPreview = null
+                                                previewChannelGroupList = emptyChannelGroupList
+                                            },
+                                            onLoaded = { result ->
+                                                if (iptvSourceListProvider().any { it == source }) {
+                                                    loadedPreview = result
+                                                    previewChannelGroupList = result.channels
+                                                    sourceSelectionTargetGroupIndex(result.channels) { it.name != channel_empty_string }
+                                                        ?.let { focusedChannelGroup = result.channels[it] }
+                                                }
+                                            },
+                                            onFailure = { previewChannelGroupList = emptyChannelGroupList },
+                                        )
+                                    }
+                                },
+                                onIptvSourceSelected = {
+                                    if (previewChannelGroupList == emptyChannelGroupList) return@ClassicIptvSourceItemList
                                     sourceListVisible = false
-                                    cancelFocusChange()
-                                }
-                                else -> {
-                                    // 默认行为，允许焦点移动
-                                }
-                            }
-                        }
-                    },
-                channelSourceProvider = { previewIptvSource },
-                channelGroupListProvider = {
-                    if (previewIptvSource == currentIptvSourceProvider()) {
-                        currentSourceGroups
-                    } else {
-                        previewChannelGroupList
-                    }
-                },
-                initialChannelGroupProvider = { focusedChannelGroup },
-                onChannelGroupFocused = { group ->
-                    channelListInitialFocusPending = false
-                    if (Configs.iptvChannelGroupEncrypted && group.name.matches(ENCRYPTED_GROUP_REGEX)) {
-                        pendingGroup = group
-                        showPasswordDialog = true
-                    } else {
-                        focusedChannelGroup = group
-                        focusFirstAvailableChannel(group)
-                        if (previewIptvSource == currentIptvSourceProvider()) {
-                            onChannelFavoriteListVisibleChange(group == ClassicPanelScreenFavoriteChannelGroup)
-                            onChannelHistoryListVisibleChange(group == ClassicPanelScreenHistoryChannelGroup)
-                        }
-                    }
-                },
-                onChannelGroupSelected = { group ->
-                    if (!Configs.iptvChannelGroupEncrypted || !group.name.matches(ENCRYPTED_GROUP_REGEX)) {
-                        channelListInitialFocusPending = true
-                    }
-                },
-                shouldRequestInitialFocusProvider = { channelGroupListInitialFocusPending },
-                onInitialFocusRequested = { channelGroupListInitialFocusPending = false },
-                onUserAction = { screenAutoCloseState.active() },
-            )
-
-            if (channelListReady) {
-            ClassicChannelItemList(
-                modifier = Modifier
-                    .onSizeChanged { channelListWidth = it.width }
-                    .focusProperties {
-                        onExit = {
-                            val direction = requestedFocusDirection
-                            if (epgListVisible && direction == FocusDirection.Left) {
-                                // 此时焦点在频道列表上，收起后按正常方向键走向分组列表，无需补焦点。
-                                epgListVisible = false
-                            } else if (!epgListVisible && direction == FocusDirection.Right) {
-                                // 节目单为空（无匹配或无节目）时不展开节目单面板，焦点留在频道列表
-                                val epg = epgListProvider().match(focusedChannel, Configs.epgSourceFollowIptv)
-                                if (epg != null && epg.programmeList.isNotEmpty()) {
-                                    epgListVisible = true
-                                }
-                                cancelFocusChange()
-                            } else if (epgListVisible && direction == FocusDirection.Right && !epgAlways) {
-                                // 节目单已展开，再次右键把焦点显式交接到节目单；内容为空时保持默认行为
-                                // （无可聚焦项，焦点留在频道列表）。展开动画期间被裁剪的列表几何焦点搜
-                                // 不到节目项（呼出后立刻连按右键即触发），因此先取消本次移动，等展开过渡
-                                // 结束、布局稳定后再请求节目焦点，避免整个面板丢焦点。
-                                val epg = epgListProvider().match(focusedChannel, Configs.epgSourceFollowIptv)
-                                if (epg != null && epg.programmeList.isNotEmpty()) {
                                     coroutineScope.launch {
                                         if (panelAnimated) {
                                             snapshotFlow {
-                                                epgListTransition.currentState == epgListTransition.targetState &&
-                                                    epgListTransition.currentState == true &&
-                                                    !epgListTransition.isRunning
+                                                sourceListTransition.currentState == false &&
+                                                    sourceListTransition.currentState == sourceListTransition.targetState &&
+                                                    !sourceListTransition.isRunning
                                             }.filter { it }.first()
                                         } else {
                                             withFrameNanos { }
                                         }
-                                        epgListInitialFocusPending = true
+                                        channelGroupListInitialFocusPending = true
                                     }
-                                    cancelFocusChange()
+                                },
+                                onUserAction = { screenAutoCloseState.active() },
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Column 1: 频道分组 Ceramic Panel (168dp)
+            CeramicOverlayColumnPanel(
+                title = "频道",
+                width = 168.dp,
+                modifier = Modifier.onSizeChanged { groupWidth = it.width },
+            ) {
+                ClassicChannelGroupItemList(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusProperties {
+                            onExit = {
+                                val direction = requestedFocusDirection
+                                when {
+                                    !sourceListVisible && direction == FocusDirection.Left && showSourceListFeature -> {
+                                        sourceListVisible = true
+                                        cancelFocusChange()
+                                    }
+                                    direction == FocusDirection.Left && !showSourceListFeature -> {
+                                        cancelFocusChange()
+                                    }
+                                    sourceListVisible && direction == FocusDirection.Right -> {
+                                        sourceListVisible = false
+                                        cancelFocusChange()
+                                    }
+                                    else -> {
+                                    }
                                 }
+                            }
+                        },
+                    channelSourceProvider = { previewIptvSource },
+                    channelGroupListProvider = {
+                        if (previewIptvSource == currentIptvSourceProvider()) {
+                            currentSourceGroups
+                        } else {
+                            previewChannelGroupList
+                        }
+                    },
+                    initialChannelGroupProvider = { focusedChannelGroup },
+                    onChannelGroupFocused = { group ->
+                        channelListInitialFocusPending = false
+                        if (Configs.iptvChannelGroupEncrypted && group.name.matches(ENCRYPTED_GROUP_REGEX)) {
+                            pendingGroup = group
+                            showPasswordDialog = true
+                        } else {
+                            focusedChannelGroup = group
+                            focusFirstAvailableChannel(group)
+                            if (previewIptvSource == currentIptvSourceProvider()) {
+                                onChannelFavoriteListVisibleChange(group == ClassicPanelScreenFavoriteChannelGroup)
+                                onChannelHistoryListVisibleChange(group == ClassicPanelScreenHistoryChannelGroup)
                             }
                         }
                     },
-                channelGroupProvider = { focusedChannelGroup },
-                channelSourceProvider = { previewIptvSource },
-                channelListProvider = {
-                    if (previewIptvSource == currentIptvSourceProvider()) {
-                        if (focusedChannelGroup == ClassicPanelScreenFavoriteChannelGroup)
-                            favoriteChannelListProvider()
-                        else if (focusedChannelGroup == ClassicPanelScreenHistoryChannelGroup)
-                            historyChannelListProvider()
-                        else
-                            focusedChannelGroup.channelList
-                    } else {
-                        focusedChannelGroup.channelList
-                    }
-                },
-                epgListProvider = epgListProvider,
-                initialChannelProvider = {focusedChannel},
-                currentChannelProvider = currentChannelProvider,
-                onChannelSelected = { channel ->
-                    if (previewIptvSource != currentIptvSourceProvider()) {
-                        val preview = loadedPreview
-                        // 切源加载期间频道列仍保留旧内容，不能把旧频道提交给新源。
-                        if (preview == null || preview.request.source != previewIptvSource ||
-                            iptvSourceListProvider().none { it == previewIptvSource }
-                        ) return@ClassicChannelItemList
-                        loadedPreview = null
-                        onIptvSourceChanged(previewIptvSource, preview)
-                    }
-                    saveLastSelectedGroupName(focusedChannelGroup.name)
-                    val changeSource = when {
-                        focusedChannelGroup == ClassicPanelScreenFavoriteChannelGroup ->
-                            ChannelChangeSource.Favorite
-                        focusedChannelGroup == ClassicPanelScreenHistoryChannelGroup ->
-                            ChannelChangeSource.History
-                        showAllChannels && focusedChannelGroup == allChannelsGroup ->
-                            ChannelChangeSource.All
-                        else -> ChannelChangeSource.Group
-                    }
-                    onChannelSelected(channel, changeSource, focusedChannelGroup.name)
-                },
-                onChannelFavoriteToggle = onChannelFavoriteToggle,
-                onChannelFocused = { channel -> focusedChannel = channel },
-                showEpgProgrammeProgressProvider = showEpgProgrammeProgressProvider,
-                onUserAction = { screenAutoCloseState.active() },
-                inFavoriteModeProvider = {
-                    previewIptvSource == currentIptvSourceProvider() && (
-                        focusedChannelGroup == ClassicPanelScreenFavoriteChannelGroup ||
-                        focusedChannelGroup == ClassicPanelScreenHistoryChannelGroup
-                    )
-                },
-                shouldRequestInitialChannelFocusProvider = { channelListInitialFocusPending },
-                onInitialChannelFocusRequestConsumed = { channelListInitialFocusPending = false },
-            )
-            } else {
-                // 首帧占位：与频道列表同宽，保证外壳布局不跳动
-                Box(Modifier.width(280.dp).fillMaxHeight())
+                    onChannelGroupSelected = { group ->
+                        if (!Configs.iptvChannelGroupEncrypted || !group.name.matches(ENCRYPTED_GROUP_REGEX)) {
+                            channelListInitialFocusPending = true
+                        }
+                    },
+                    shouldRequestInitialFocusProvider = { channelGroupListInitialFocusPending },
+                    onInitialFocusRequested = { channelGroupListInitialFocusPending = false },
+                    onUserAction = { screenAutoCloseState.active() },
+                )
             }
 
-            Visibility(
-                { !sourceListVisible },
-                animateLevel = 5,
-            ) {
-                Visibility(
-                    { epgListVisible || epgAlways },
-                    animateLevel = 5,
-                    transitionState = if (epgAlways) null else epgListTransitionState,
-                ) {
-                    val reservations = epgProgrammeReserveListProvider()
-                    val channelReservations = remember(reservations, focusedChannel.name) {
-                        EpgProgrammeReserveList(reservations.filter { it.channel == focusedChannel.name })
-                    }
-                    ClassicEpgItemList(
-                        modifier = Modifier
-                            .onFocusChanged { epgListIsFocused = it.hasFocus },
-                        programmeListModifier = Modifier
-                            .width(if (epgListIsFocused) 5.gridColumns() else 4.gridColumns()),
-                        epgProvider = { epgListProvider().match(focusedChannel, Configs.epgSourceFollowIptv) },
-                        epgProgrammeReserveListProvider = { channelReservations },
-                        supportPlaybackProvider = { supportPlaybackProvider(focusedChannel) },
-                        currentPlaybackEpgProgrammeProvider = currentPlaybackEpgProgrammeProvider,
-                        onEpgProgrammePlayback = {
-                            // 节目单面板同样属于当前聚焦的分组，从这里换台也要记住分组
-                            saveLastSelectedGroupName(focusedChannelGroup.name)
-                            onEpgProgrammePlayback(focusedChannel, it)
-                        },
-                        onEpgProgrammeReserve = { onEpgProgrammeReserve(focusedChannel, it) },
-                        onEpgProgrammeLive = {
-                            saveLastSelectedGroupName(focusedChannelGroup.name)
-                            onEpgProgrammeLive(focusedChannel)
-                        },
-                        onUserAction = { screenAutoCloseState.active() },
-                        shouldRequestInitialFocusProvider = { epgListInitialFocusPending && !epgAlways },
-                        onInitialFocusRequested = { epgListInitialFocusPending = false },
-                    )
+            // Column 2: 频道列表 Ceramic Panel (312dp)
+            val activeGroupChannels = if (previewIptvSource == currentIptvSourceProvider()) {
+                when (focusedChannelGroup) {
+                    ClassicPanelScreenFavoriteChannelGroup -> favoriteChannelListProvider()
+                    ClassicPanelScreenHistoryChannelGroup -> historyChannelListProvider()
+                    else -> focusedChannelGroup.channelList
                 }
-                Visibility(
-                    { !epgAlways && !epgListVisible },
-                    animateLevel = 5,
-                ) {
-                    ClassicPanelScreenShowEpgTip(
+            } else {
+                focusedChannelGroup.channelList
+            }
+            CeramicOverlayColumnPanel(
+                title = focusedChannelGroup.name.substringBeforeLast("_").ifBlank { "频道列表" },
+                badge = "${activeGroupChannels.size}",
+                width = 312.dp,
+                modifier = Modifier.onSizeChanged { channelListWidth = it.width },
+            ) {
+                if (channelListReady) {
+                    ClassicChannelItemList(
                         modifier = Modifier
-                            .padding(horizontal = 4.dp)
-                            .focusable(),
-                        onTap = { epgListVisible = true },
+                            .fillMaxWidth()
+                            .focusProperties {
+                                onExit = {
+                                    val direction = requestedFocusDirection
+                                    if (epgListVisible && direction == FocusDirection.Left) {
+                                        epgListVisible = false
+                                    } else if (!epgListVisible && direction == FocusDirection.Right) {
+                                        val epg = epgListProvider().match(focusedChannelState.value, Configs.epgSourceFollowIptv)
+                                        if (epg != null && epg.programmeList.isNotEmpty()) {
+                                            epgListVisible = true
+                                        }
+                                        cancelFocusChange()
+                                    } else if (epgListVisible && direction == FocusDirection.Right && !epgAlways) {
+                                        val epg = epgListProvider().match(focusedChannelState.value, Configs.epgSourceFollowIptv)
+                                        if (epg != null && epg.programmeList.isNotEmpty()) {
+                                            coroutineScope.launch {
+                                                withFrameNanos { }
+                                                epgListInitialFocusPending = true
+                                            }
+                                            cancelFocusChange()
+                                        }
+                                    }
+                                }
+                            },
+                        channelGroupProvider = { focusedChannelGroup },
+                        channelSourceProvider = { previewIptvSource },
+                        channelListProvider = { activeGroupChannels },
+                        epgListProvider = epgListProvider,
+                        initialChannelProvider = { groupInitialChannel },
+                        currentChannelProvider = currentChannelProvider,
+                        onChannelSelected = { channel ->
+                            if (previewIptvSource != currentIptvSourceProvider()) {
+                                val preview = loadedPreview
+                                if (preview == null || preview.request.source != previewIptvSource ||
+                                    iptvSourceListProvider().none { it == previewIptvSource }
+                                ) return@ClassicChannelItemList
+                                loadedPreview = null
+                                onIptvSourceChanged(previewIptvSource, preview)
+                            }
+                            saveLastSelectedGroupName(focusedChannelGroup.name)
+                            val changeSource = when {
+                                focusedChannelGroup == ClassicPanelScreenFavoriteChannelGroup ->
+                                    ChannelChangeSource.Favorite
+                                focusedChannelGroup == ClassicPanelScreenHistoryChannelGroup ->
+                                    ChannelChangeSource.History
+                                showAllChannels && focusedChannelGroup == allChannelsGroup ->
+                                    ChannelChangeSource.All
+                                else -> ChannelChangeSource.Group
+                            }
+                            onChannelSelected(channel, changeSource, focusedChannelGroup.name)
+                        },
+                        onChannelFavoriteToggle = onChannelFavoriteToggle,
+                        onChannelFocused = { channel -> focusedChannelState.value = channel },
+                        showEpgProgrammeProgressProvider = showEpgProgrammeProgressProvider,
+                        onUserAction = { screenAutoCloseState.active() },
+                        inFavoriteModeProvider = {
+                            previewIptvSource == currentIptvSourceProvider() && (
+                                focusedChannelGroup == ClassicPanelScreenFavoriteChannelGroup ||
+                                focusedChannelGroup == ClassicPanelScreenHistoryChannelGroup
+                            )
+                        },
+                        shouldRequestInitialChannelFocusProvider = { channelListInitialFocusPending },
+                        onInitialChannelFocusRequestConsumed = { channelListInitialFocusPending = false },
                     )
+                } else {
+                    Box(Modifier.fillMaxSize())
                 }
             }
+
+            // Column 3: 节目单 Ceramic Panel (340dp, 按右键展开，同屏无位移、无全屏动画层)
+            if (!sourceListVisible && (epgListVisible || epgAlways)) {
+                ClassicEpgColumnPanel(
+                    focusedChannelProvider = { focusedChannelState.value },
+                    epgListProvider = epgListProvider,
+                    epgProgrammeReserveListProvider = epgProgrammeReserveListProvider,
+                    supportPlaybackProvider = supportPlaybackProvider,
+                    currentPlaybackEpgProgrammeProvider = currentPlaybackEpgProgrammeProvider,
+                    onEpgProgrammePlayback = { ch, prog ->
+                        saveLastSelectedGroupName(focusedChannelGroup.name)
+                        onEpgProgrammePlayback(ch, prog)
+                    },
+                    onEpgProgrammeReserve = onEpgProgrammeReserve,
+                    onEpgProgrammeLive = { ch ->
+                        saveLastSelectedGroupName(focusedChannelGroup.name)
+                        onEpgProgrammeLive(ch)
+                    },
+                    onFocusChanged = { epgListIsFocused = it },
+                    onUserAction = { screenAutoCloseState.active() },
+                    shouldRequestInitialFocusProvider = { epgListInitialFocusPending && !epgAlways },
+                    onInitialFocusRequested = { epgListInitialFocusPending = false },
+                )
+            }
+        }
         }
     }
     val epgSourceFollowIptv = Configs.epgSourceFollowIptv
@@ -738,6 +692,106 @@ fun ClassicChannelScreen(
  * （展开节目单时内容整体左移，渐变跟着收放）。渐变在布局阶段量完内容后再定宽，偏移动画只触发重新布局。
  */
 @Composable
+private fun ClassicEpgColumnPanel(
+    focusedChannelProvider: () -> Channel,
+    epgListProvider: () -> EpgList,
+    epgProgrammeReserveListProvider: () -> EpgProgrammeReserveList,
+    supportPlaybackProvider: (Channel) -> Boolean,
+    currentPlaybackEpgProgrammeProvider: () -> EpgProgramme?,
+    onEpgProgrammePlayback: (Channel, EpgProgramme) -> Unit,
+    onEpgProgrammeReserve: (Channel, EpgProgramme) -> Unit,
+    onEpgProgrammeLive: (Channel) -> Unit,
+    onFocusChanged: (Boolean) -> Unit,
+    onUserAction: () -> Unit,
+    shouldRequestInitialFocusProvider: () -> Boolean,
+    onInitialFocusRequested: () -> Unit,
+) {
+    val focusedChannel = focusedChannelProvider()
+    val reservations = epgProgrammeReserveListProvider()
+    val channelReservations = remember(reservations, focusedChannel.name) {
+        EpgProgrammeReserveList(reservations.filter { it.channel == focusedChannel.name })
+    }
+    CeramicOverlayColumnPanel(
+        title = focusedChannel.name.ifBlank { "节目单" },
+        badge = "节目单",
+        width = 340.dp,
+    ) {
+        ClassicEpgItemList(
+            modifier = Modifier
+                .fillMaxSize()
+                .onFocusChanged { onFocusChanged(it.hasFocus) },
+            epgProvider = { epgListProvider().match(focusedChannel, Configs.epgSourceFollowIptv) },
+            epgProgrammeReserveListProvider = { channelReservations },
+            supportPlaybackProvider = { supportPlaybackProvider(focusedChannel) },
+            currentPlaybackEpgProgrammeProvider = currentPlaybackEpgProgrammeProvider,
+            onEpgProgrammePlayback = { onEpgProgrammePlayback(focusedChannel, it) },
+            onEpgProgrammeReserve = { onEpgProgrammeReserve(focusedChannel, it) },
+            onEpgProgrammeLive = { onEpgProgrammeLive(focusedChannel) },
+            onUserAction = onUserAction,
+            shouldRequestInitialFocusProvider = shouldRequestInitialFocusProvider,
+            onInitialFocusRequested = onInitialFocusRequested,
+        )
+    }
+}
+
+@Composable
+private fun CeramicOverlayColumnPanel(
+    title: String,
+    width: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier,
+    badge: String? = null,
+    content: @Composable () -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .width(width)
+            .fillMaxHeight()
+            .neuPanel(26.dp)
+            .padding(horizontal = 12.dp, vertical = 16.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 36.dp)
+                .padding(start = 8.dp, end = 8.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.3).sp,
+                ),
+                color = NeuPalette.Label,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (!badge.isNullOrBlank()) {
+                Text(
+                    text = badge,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = NeuPalette.SecondaryLabel,
+                    maxLines = 1,
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
 private fun ClassicChannelScreenWrapper(
     modifier: Modifier = Modifier,
     hazeState: HazeState? = null,
@@ -746,36 +800,19 @@ private fun ClassicChannelScreenWrapper(
     onScrimWidthChanged: (Int) -> Unit = {},
     content: @Composable () -> Unit = {},
 ) {
-    Layout(
+    Box(
         modifier = Modifier
             .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.28f))
             .pointerInput(Unit) { detectTapGestures(onTap = { onClose() }) },
-        content = {
-            VideoOverlayScrim(
-                edge = VideoOverlayEdge.Start,
-                hazeState = hazeState,
-                modifier = Modifier.onSizeChanged { onScrimWidthChanged(it.width) },
-            )
-
-            Box(
-                modifier = modifier
-                    .pointerInput(Unit) { detectTapGestures(onTap = { }) }
-                    .padding(ClassicPanelOuterPadding),
-            ) {
-                content()
-            }
-        },
-    ) { measurables, constraints ->
-        val width = constraints.maxWidth
-        val height = constraints.maxHeight
-        val panel = measurables[1].measure(constraints.copy(minWidth = 0, minHeight = 0))
-        val contentRight = panel.width - ClassicPanelOuterPadding.roundToPx() + offsetXProvider()
-        val scrimWidth = (contentRight + VideoOverlayScrimDefaults.SideExtent.roundToPx()).coerceIn(0, width)
-        val scrim = measurables[0].measure(Constraints.fixed(scrimWidth, height))
-
-        layout(width, height) {
-            scrim.placeRelative(0, 0)
-            panel.placeRelative(0, 0)
+    ) {
+        Box(
+            modifier = modifier
+                .fillMaxHeight()
+                .pointerInput(Unit) { detectTapGestures(onTap = { }) }
+                .padding(ClassicPanelOuterPadding),
+        ) {
+            content()
         }
     }
 }

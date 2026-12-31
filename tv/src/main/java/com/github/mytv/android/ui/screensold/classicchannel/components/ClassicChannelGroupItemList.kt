@@ -1,7 +1,10 @@
 package com.github.mytv.android.ui.screensold.classicchannel.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.gestures.ScrollScope
@@ -11,7 +14,16 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
+import com.github.mytv.android.ui.neu.NeuPalette
+import com.github.mytv.android.ui.neu.neuFocusPill
 import com.github.mytv.android.ui.material.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -153,7 +165,7 @@ fun ClassicChannelGroupItemList(
 
     LazyColumn(
         modifier = modifier
-            .width(listWidth)
+            .fillMaxWidth()
             .fillMaxHeight()
             .ifElse(
                 Configs.uiFocusOptimize,
@@ -161,12 +173,11 @@ fun ClassicChannelGroupItemList(
                     val index = channelGroupList.indexOf(focusedChannelGroup).takeIf { it >= 0 } ?: 0
                     itemFocusRequesterList.getOrElse(index) { FocusRequester.Default }
                 }
-            )
-            .scrollFadingEdges(listState),
+            ),
         state = listState,
         flingBehavior = flingBehavior,
-        contentPadding = PaddingValues(horizontal = ClassicListHorizontalPadding, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) { _ ->
         itemsIndexed(channelGroupList, key = { index, channelGroup -> channelGroup.hashCode() * 31 + index }) { index, channelGroup ->
             val isSelected = channelGroup == focusedChannelGroup
@@ -213,10 +224,13 @@ private fun ClassicChannelGroupItem(
     val focusRequester = focusRequesterProvider()
     val interactionSource = remember { MutableInteractionSource() }
     var isFocused by remember { mutableStateOf(false) }
+    val focusT = if (isFocused) 1f else 0f
 
-    // 视频浮层上的行：不画框，焦点是焦点胶囊；已选分组 = 主题色加粗 + ✓，不填色块
-    DenseListItem(
+    Row(
         modifier = modifier
+            .fillMaxWidth()
+            .height(40.dp)
+            .neuFocusPill(12.dp) { focusT }
             .focusRequester(focusRequester)
             .onFocusChanged {
                 isFocused = it.isFocused
@@ -228,49 +242,52 @@ private fun ClassicChannelGroupItem(
                     onSelected()
                 },
                 onLongSelect = onFocused,
-            ),
-        shape = dynamicCinema.shapes.pill,
-        color = Color.Transparent,
-        contentColor = videoOverlay.contentVariant,
-        focusedContainerColor = videoOverlay.focus.container,
-        focusedContentColor = if (isSelected) videoOverlay.focus.accent else videoOverlay.focus.content,
-        selectedContainerColor = Color.Transparent,
-        selectedContentColor = videoOverlay.accent,
-        selected = isSelected,
-        headlineContent = {
-            if (channelGroup.name == stringResource(R.string.ui_channel_empty)) {
-                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth()) {
-                    ProgressIndicator(color = videoOverlay.accent)
-                }
-            } else {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = channelGroup.displayName(),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = if (isSelected) FontWeight.Bold else null,
-                        maxLines = 1,
-                        modifier = Modifier
-                            .weight(1f)
-                            // 触屏点选不聚焦，已选分组同样要跑马灯，名字才看得全
-                            .ifElse(isFocused || isSelected, Modifier.basicMarquee()),
-                    )
-
-                    if (isSelected) {
-                        Icon(
-                            painter = painterResource(Filled.CheckRes),
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
+            )
+            .focusable(interactionSource = interactionSource)
+            .padding(start = 8.dp, end = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .height(16.dp)
+                .graphicsLayer { alpha = focusT }
+                .clip(RoundedCornerShape(2.dp))
+                .background(NeuPalette.Accent)
+        )
+        if (channelGroup.name == stringResource(R.string.ui_channel_empty)) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.weight(1f)) {
+                ProgressIndicator(color = NeuPalette.Accent)
             }
-        },
-        interactionSource = interactionSource,
-        isFocused = isFocused,
-    )
+        } else {
+            Text(
+                text = channelGroup.displayName(),
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontSize = 14.sp,
+                    fontWeight = if (isFocused || isSelected) FontWeight.Bold else FontWeight.Medium,
+                ),
+                color = when {
+                    isFocused -> NeuPalette.Label
+                    isSelected -> NeuPalette.Accent
+                    else -> NeuPalette.Label
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f),
+            )
+
+            if (isSelected) {
+                Icon(
+                    painter = painterResource(Filled.CheckRes),
+                    contentDescription = null,
+                    tint = NeuPalette.Accent,
+                    modifier = Modifier.size(15.dp),
+                )
+            }
+        }
+    }
 }
 
 /** 分组显示名：加密分组去掉末尾的“_密码” */

@@ -37,7 +37,14 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import com.github.mytv.android.ui.neu.NeuPalette
+import com.github.mytv.android.ui.neu.neuInset
+import com.github.mytv.android.ui.neu.neuPanel
 import com.github.mytv.android.ui.screen.components.AppScreen
+import com.github.mytv.android.ui.screensold.components.LocalCeramicSurface
 import com.github.mytv.android.ui.theme.LocalDynamicCinemaTokens
 import com.github.mytv.android.ui.theme.MyTvTheme
 import com.github.mytv.android.ui.tooling.PreviewWithLayoutGrids
@@ -113,17 +120,24 @@ fun Drawer(
     val headerSlot: @Composable () -> Unit = {
         header?.let { nnHeader ->
             CompositionLocalProvider(
-                // 弹层标题用 titleLarge（已是粗体），横屏面板用 titleLargeEmphasized
-                LocalTextStyle provides if (asBottomSheet) MaterialTheme.typography.titleLarge
-                else MaterialTheme.typography.titleLargeEmphasized
+                LocalTextStyle provides MaterialTheme.typography.titleLarge.copy(
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.3).sp,
+                ),
+                LocalContentColor provides if (asBottomSheet) MaterialTheme.colorScheme.onSurface else NeuPalette.Label,
             ) {
                 Box(
-                    modifier = Modifier.padding(
-                        top = if (asBottomSheet) 0.dp else 8.dp,
-                        bottom = 16.dp,
-                        start = 16.dp,
-                        end = 16.dp
-                    )
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 36.dp)
+                        .padding(
+                            top = 0.dp,
+                            bottom = 16.dp,
+                            start = 4.dp,
+                            end = 4.dp,
+                        ),
+                    contentAlignment = Alignment.CenterStart,
                 ) {
                     nnHeader()
                 }
@@ -208,38 +222,33 @@ fun Drawer(
         modifier = Modifier
             .fillMaxSize()
             .then(fadeInModifier)
+            .background(Color.Black.copy(alpha = 0.28f))
             .clickableNoIndication { onDismissRequest?.invoke() },
         content = {
-            if (edge != null) {
-                VideoOverlayScrim(edge = edge, hazeState = hazeState)
-            }
-
             Box(
                 modifier = modifier
                     .then(positionModifier)
                     .then(slideInModifier)
-                    .then(
-                        if (edge == null) {
-                            Modifier.background(
-                                dynamicCinema.state.card.copy(alpha = backgroundAlpha),
-                                dynamicCinema.shapes.panel,
-                            )
-                        } else {
-                            Modifier
-                        }
-                    )
+                    .neuPanel(26.dp)
                     .clickableNoIndication { }
-                    .padding(contentPadding),
+                    .padding(16.dp),
             ) {
                 CompositionLocalProvider(
-                    LocalContentColor provides if (edge != null) dynamicCinema.videoOverlay.content
-                    else dynamicCinema.surfaces.overlayContent,
+                    LocalContentColor provides NeuPalette.Label,
+                    LocalCeramicSurface provides true,
                 ) {
                     Column(
                         modifier = if (contentWidth.isSpecified) Modifier.width(contentWidth) else Modifier,
                     ) {
                         headerSlot()
-                        content()
+                        Box(
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .fillMaxWidth()
+                                .padding(horizontal = 2.dp),
+                        ) {
+                            content()
+                        }
                     }
                 }
             }
@@ -248,7 +257,7 @@ fun Drawer(
         val width = constraints.maxWidth
         val height = constraints.maxHeight
         val outer = outerPadding.roundToPx()
-        val panel = measurables.last().measure(
+        val panel = measurables.first().measure(
             Constraints(
                 maxWidth = (width - outer * 2).coerceAtLeast(0),
                 maxHeight = (height - outer * 2).coerceAtLeast(0),
@@ -264,31 +273,8 @@ fun Drawer(
             DrawerPosition.Center -> (height - panel.height) / 2
             else -> outer
         }
-        // 渐变只托住内容，从屏幕边缘算起：侧边 = 内容列 + SideExtent，上下 = 内容 + VerticalExtent
-        val scrim = if (edge != null) {
-            val scrimConstraints = when (position) {
-                DrawerPosition.Start, DrawerPosition.End -> Constraints.fixed(
-                    width = (outer + panel.width + VideoOverlayScrimDefaults.SideExtent.roundToPx()).coerceAtMost(width),
-                    height = height,
-                )
-
-                else -> Constraints.fixed(
-                    width = width,
-                    height = (outer + panel.height + VideoOverlayScrimDefaults.VerticalExtent.roundToPx()).coerceAtMost(height),
-                )
-            }
-            measurables.first().measure(scrimConstraints)
-        } else {
-            null
-        }
 
         layout(width, height) {
-            if (scrim != null) {
-                scrim.placeRelative(
-                    x = if (position == DrawerPosition.End) width - scrim.width else 0,
-                    y = if (position == DrawerPosition.Bottom) height - scrim.height else 0,
-                )
-            }
             panel.placeRelative(panelX, panelY)
         }
     }

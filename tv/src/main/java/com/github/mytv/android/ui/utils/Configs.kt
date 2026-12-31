@@ -767,10 +767,10 @@ object Configs {
     var cachePathExternal by SpState.boolean(KEY.CACHE_PATH_EXTERNAL.name, false)
 
     /** 协议已同意 */
-    var appAgreementAgreed by SpState.boolean(KEY.APP_AGREEMENT_AGREED.name, false)
+    var appAgreementAgreed by SpState.boolean(KEY.APP_AGREEMENT_AGREED.name, true)
 
     /** 起始界面 */
-    var appStartupScreen by SpState.string(KEY.APP_STARTUP_SCREEN.name, Screens.Dashboard.name)
+    var appStartupScreen by SpState.string(KEY.APP_STARTUP_SCREEN.name, Screens.Live.name)
 
     /** 启用系统备份 */
     var appBackupEnable by SpState.boolean(KEY.APP_BACKUP_ENABLE.name, true)
@@ -883,7 +883,7 @@ object Configs {
     )
 
     /** 频道图标覆盖 */
-    var iptvChannelLogoOverride by SpState.boolean(KEY.IPTV_CHANNEL_LOGO_OVERRIDE.name, true)
+    var iptvChannelLogoOverride by SpState.boolean(KEY.IPTV_CHANNEL_LOGO_OVERRIDE.name, false)
 
     /**
      * 解析频道台标 URL：模板替换 + 追加 10 天周期参数。
@@ -1065,7 +1065,7 @@ object Configs {
     var epgRefreshTimeThreshold by SpState.int(KEY.EPG_REFRESH_TIME_THRESHOLD.name, Constants.EPG_REFRESH_TIME_THRESHOLD)
 
     /** 节目单跟随订阅源 */
-    var epgSourceFollowIptv by SpState.boolean(KEY.EPG_SOURCE_FOLLOW_IPTV.name, false)
+    var epgSourceFollowIptv by SpState.boolean(KEY.EPG_SOURCE_FOLLOW_IPTV.name, true)
 
     /** 节目单加载全部 */
     var epgSourceLoadAll by SpState.boolean(KEY.EPG_SOURCE_LOAD_ALL.name, false)
@@ -1122,7 +1122,7 @@ object Configs {
     var uiEpgGuideVideoBackground by SpState.boolean(KEY.UI_EPG_GUIDE_VIDEO_BACKGROUND.name, false)
 
     /** 经典选台界面显示订阅源列表 */
-    var uiClassicShowSourceList by SpState.boolean(KEY.UI_CLASSIC_SHOW_SOURCE_LIST.name, true)
+    var uiClassicShowSourceList by SpState.boolean(KEY.UI_CLASSIC_SHOW_SOURCE_LIST.name, false)
 
     /** 经典选台界面显示全部频道 */
     var uiClassicShowAllChannels by SpState.boolean(KEY.UI_CLASSIC_SHOW_ALL_CHANNELS.name, false)
@@ -1131,7 +1131,7 @@ object Configs {
     var uiClassicShowChannelInfo by SpState.boolean(KEY.UI_CLASSIC_SHOW_CHANNEL_INFO.name, false)
 
     /** 经典选台界面单独显示频道号 */
-    var uiClassicShowChannelNo by SpState.boolean(KEY.UI_CLASSIC_SHOW_CHANNEL_NO.name, false)
+    var uiClassicShowChannelNo by SpState.boolean(KEY.UI_CLASSIC_SHOW_CHANNEL_NO.name, true)
 
     /** 界面密度缩放比例 */
     var uiDensityScaleRatio by SpState.float(KEY.UI_DENSITY_SCALE_RATIO.name, 0f)
@@ -1168,7 +1168,7 @@ object Configs {
     /** 时间显示模式 */
     var uiTimeShowMode by SpState.enumInt(
         KEY.UI_TIME_SHOW_MODE.name,
-        UiTimeShowMode.EVERY_HOUR,
+        UiTimeShowMode.HIDDEN,
         { it.value },
         { UiTimeShowMode.fromValue(it) }
     )
@@ -1190,18 +1190,18 @@ object Configs {
         )
 
     /** ==================== 按键行为控制 ==================== */
-    /** 按键行为上键 */
+    /** 按键行为上键（传统电视遥控习惯：上键频道号递增） */
     var keyDownEventUp by SpState.enumInt(
         KEY.KEYDOWN_EVENT_UP.name,
-        KeyDownAction.ChangeCurrentChannelToPrev,
+        KeyDownAction.ChangeCurrentChannelToNext,
         { it.value },
         { KeyDownAction.fromValue(it) }
     )
 
-    /** 按键行为下键 */
+    /** 按键行为下键（传统电视遥控习惯：下键频道号递减） */
     var keyDownEventDown by SpState.enumInt(
         KEY.KEYDOWN_EVENT_DOWN.name,
-        KeyDownAction.ChangeCurrentChannelToNext,
+        KeyDownAction.ChangeCurrentChannelToPrev,
         { it.value },
         { KeyDownAction.fromValue(it) }
     )
@@ -1230,18 +1230,18 @@ object Configs {
         { KeyDownAction.fromValue(it) }
     )
 
-    /** 按键行为长按上键 */
+    /** 按键行为长按上键（支持长按连续快速翻台） */
     var keyDownEventLongUp by SpState.enumInt(
         KEY.KEYDOWN_EVENT_LONG_UP.name,
-        KeyDownAction.ToIptvSourceScreen,
+        KeyDownAction.ChangeCurrentChannelToNext,
         { it.value },
         { KeyDownAction.fromValue(it) }
     )
 
-    /** 按键行为长按下键 */
+    /** 按键行为长按下键（支持长按连续快速翻台） */
     var keyDownEventLongDown by SpState.enumInt(
         KEY.KEYDOWN_EVENT_LONG_DOWN.name,
-        KeyDownAction.ToVideoPlayerControllerScreen,
+        KeyDownAction.ChangeCurrentChannelToPrev,
         { it.value },
         { KeyDownAction.fromValue(it) }
     )

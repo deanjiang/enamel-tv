@@ -121,8 +121,7 @@ fun EpgProgrammeItemList(
                     Modifier.saveFocusRestorer {
                         itemFocusRequesterList.getOrElse(initialFocusIndex) { FocusRequester.Default }
                     },
-                )
-                .scrollFadingEdges(listState),
+                ),
             state = listState,
             contentPadding = PaddingValues(vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),

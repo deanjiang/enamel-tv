@@ -392,7 +392,7 @@ fun MainScreen(
                             } else {
                                 navController.navigateSingleTop(Screens.Dashboard.name)
                             }
-                            checkUpdate()
+                            // Custom fork: skip upstream Gitee auto-update popups on startup.
                         },
                     )
                 }

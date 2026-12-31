@@ -23,6 +23,7 @@ import com.github.mytv.android.ui.rememberChildPadding
 import com.github.mytv.android.ui.screen.settings.settingsVM
 import com.github.mytv.android.ui.screensold.videoplayer.VideoPlayerDisplayMode
 import com.github.mytv.android.ui.screensold.videoplayer.player.VideoPlayer
+import com.github.mytv.android.ui.neu.NeuPalette
 import com.github.mytv.android.ui.theme.LocalDynamicCinemaTokens
 import com.github.mytv.android.ui.theme.MyTvTheme
 import com.github.mytv.android.ui.utils.Configs
@@ -96,7 +97,7 @@ fun QuickOpBtnList(
     // 独立按钮按用途分组，组间一条淡分隔线；按钮顺序与出现条件不变。
     // 起点左移按钮内边距，第一个图标与上方台标左缘对齐
     LazyRow(
-        modifier = modifier.scrollFadingEdges(listState, Orientation.Horizontal),
+        modifier = modifier,
         state = listState,
         horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
         verticalAlignment = Alignment.CenterVertically,
@@ -309,7 +310,7 @@ private fun QuickOpBtnDivider() {
         modifier = Modifier
             .padding(horizontal = 8.dp)
             .size(width = 1.dp, height = 22.dp)
-            .background(LocalDynamicCinemaTokens.current.videoOverlay.track),
+            .background(NeuPalette.HudTrack),
     )
 }
 

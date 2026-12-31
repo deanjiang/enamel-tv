@@ -394,6 +394,11 @@ private class IptvRawRepository(
                         stalkerSession = client.currentSession ?: session
                         "{\"groupName\":$genres,\"channel\":$channels}"
                     }
+                    // 内置打包订阅源（asset://hk_iptv.m3u）
+                    url.startsWith("asset://", ignoreCase = true) -> {
+                        val assetPath = url.substringAfter("://").trimStart('/')
+                        Globals.context.assets.open(assetPath).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    }
                     // FTP/SMB/WebDAV 等网络协议源（代理仅 WebDAV 生效）
                     networkEndpoint != null -> networkEndpoint.fetchRawText(source, proxyUri)
                     source.sourceType == 2 -> fetchXtreamRaw(xtreamEndpoint!!, source, proxyUri)

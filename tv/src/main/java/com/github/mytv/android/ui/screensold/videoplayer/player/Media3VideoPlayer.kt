@@ -839,7 +839,9 @@ class Media3VideoPlayer(
 
         videoPlayer.addListener(playerListener)
         videoPlayer.addAnalyticsListener(metadataListener)
-        videoPlayer.addAnalyticsListener(eventLogger)
+        if (Configs.debugShowFps) {
+            videoPlayer.addAnalyticsListener(eventLogger)
+        }
         videoPlayer.setVideoFrameMetadataListener { presentationTimeUs, _, _, _ ->
             frameRateMeter?.onVideoFrame(presentationTimeUs)
             // 画面停滞看门狗的进展信号：解码器停摆、帧被当迟到帧丢弃时这里就不涨了
@@ -1649,7 +1651,9 @@ class Media3VideoPlayer(
         super.initialize()
         videoPlayer.addListener(playerListener)
         videoPlayer.addAnalyticsListener(metadataListener)
-        videoPlayer.addAnalyticsListener(eventLogger)
+        if (Configs.debugShowFps) {
+            videoPlayer.addAnalyticsListener(eventLogger)
+        }
         videoPlayer.setVideoFrameMetadataListener { presentationTimeUs, _, _, _ ->
             frameRateMeter?.onVideoFrame(presentationTimeUs)
             // 画面停滞看门狗的进展信号：解码器停摆、帧被当迟到帧丢弃时这里就不涨了

@@ -12,7 +12,7 @@ object Constants {
     /**
      * 应用 标题
      */
-    const val APP_TITLE = "电视直播"
+    const val APP_TITLE = "电视"
 
     /**
      * 应用 代码仓库
@@ -30,8 +30,8 @@ object Constants {
     val IPTV_SOURCE_LIST = IptvSourceList(
         listOf(
             IptvSource(
-                name = "WebView测试源",
-                url = "https://gitee.com/mytv-android/iptv-api/raw/master/output/webview_demo.m3u",
+                name = "香港精选电视源",
+                url = "asset://hk_iptv.m3u",
             )
         )
     )
@@ -49,6 +49,10 @@ object Constants {
     val EPG_SOURCE_LIST = EpgSourceList(
         listOf(
             EpgSource(
+                name = "范明明节目单",
+                url = "https://live.fanmingming.com/e.xml",
+            ),
+            EpgSource(
                 name = "默认节目单 综合",
                 url = "https://gitee.com/mytv-android/myepg/raw/master/output/epg.gz",
             ),
@@ -58,7 +62,7 @@ object Constants {
     /**
      * 节目单刷新时间阈值（小时）
      */
-    const val EPG_REFRESH_TIME_THRESHOLD = 2 // 不到2点不刷新
+    const val EPG_REFRESH_TIME_THRESHOLD = 0 // 全天允许首次刷新
 
     /**
      * 网页源央视频Cookie
@@ -75,7 +79,7 @@ object Constants {
      * {name|uppercase} 转成大写
      *
      */
-    const val CHANNEL_LOGO_PROVIDER = "https://gitee.com/mytv-android/myTVlogo/raw/main/img/{name|uppercase}.png"
+    const val CHANNEL_LOGO_PROVIDER = "https://live.fanmingming.com/tv/{name}.png"
 
     /**
      * GitHub加速代理地址（默认线路）。清单与设置页共见 GithubMirror：

@@ -33,6 +33,7 @@ import com.github.mytv.core.data.entities.iptvsource.IptvSource
 import com.github.mytv.core.data.entities.iptvsource.IptvSourceList
 import com.github.mytv.core.data.entities.epg.EpgList
 import com.github.mytv.core.data.entities.epg.EpgProgramme
+import com.github.mytv.core.data.entities.epg.EpgProgrammeRecent
 import com.github.mytv.core.data.entities.epg.EpgProgramme.Companion.isLive
 import com.github.mytv.core.data.entities.epg.EpgProgrammeReserve
 import com.github.mytv.core.data.entities.epg.EpgProgrammeReserveList
@@ -203,6 +204,51 @@ class MainContentState(
     private var epgProgrammeCacheAtMs: Long = 0L
     private var epgProgrammeCacheProgramme: EpgProgramme? = null
 
+    private var recentEpgCacheList: EpgList? = null
+    private var recentEpgCacheChannel: Channel? = null
+    private var recentEpgCacheFollowIptv: Boolean = false
+    private var recentEpgCacheAtMs: Long = 0L
+    private var recentEpgCacheResult: EpgProgrammeRecent? = null
+
+    fun recentEpgProgramme(channel: Channel, followIptv: Boolean = Configs.epgSourceFollowIptv): EpgProgrammeRecent? {
+        val epgList = epgListProvider()
+        val now = System.currentTimeMillis()
+        if (recentEpgCacheList === epgList &&
+            recentEpgCacheChannel === channel &&
+            recentEpgCacheFollowIptv == followIptv &&
+            now - recentEpgCacheAtMs < EPG_QUERY_MIN_INTERVAL_MS
+        ) {
+            return recentEpgCacheResult
+        }
+        val fresh = epgList.recentProgramme(channel, followIptv)
+        recentEpgCacheList = epgList
+        recentEpgCacheChannel = channel
+        recentEpgCacheFollowIptv = followIptv
+        recentEpgCacheAtMs = now
+        recentEpgCacheResult = fresh
+        return fresh
+    }
+
+    private var cachedFlatGroupList: ChannelGroupList? = null
+    private var cachedFlatChannels: List<Channel> = emptyList()
+    private var cachedFlatNameToIdx: Map<String, Int> = emptyMap()
+
+    private fun ensureFlatCatalog(channelGroupList: ChannelGroupList): List<Channel> {
+        if (cachedFlatGroupList === channelGroupList) return cachedFlatChannels
+        val flat = ArrayList<Channel>(64)
+        val idxMap = HashMap<String, Int>(64)
+        for (group in channelGroupList) {
+            for (ch in group.channelList) {
+                idxMap.putIfAbsent(ch.name, flat.size)
+                flat.add(ch)
+            }
+        }
+        cachedFlatGroupList = channelGroupList
+        cachedFlatChannels = flat
+        cachedFlatNameToIdx = idxMap
+        return flat
+    }
+
     /**
      * 当前频道正在播出的节目。带缓存：播放状态（isPlaying/isBuffering/位置）高频变化时
      * 每次重组都会读该属性，若每次都做 EPG 匹配 + 二分查询，会在主线程形成每秒几十次的
@@ -279,6 +325,52 @@ class MainContentState(
     val webViewReloadToken get() = _webViewReloadToken
 
     private var _tempChannelScreenHideJob: Job? = null
+    private var _pendingChannelZapJob: Job? = null
+    private var _uiPriorityResumeJob: Job? = null
+    private var _overlayPausedVideo = false
+    private var _loadedChannel: Channel? = null
+    private var _isZappingChannel by mutableStateOf(false)
+    val isZappingChannel get() = _isZappingChannel
+
+    private fun hasModalSelectionDrawer(): Boolean =
+        _isChannelScreenVisible ||
+            _isEpgScreenVisible ||
+            _isChannelLineScreenVisible ||
+            _isIptvSourceScreenVisible
+
+    private fun syncOverlayVideoPause() {
+        val shouldPause = hasModalSelectionDrawer()
+        if (shouldPause && !_overlayPausedVideo) {
+            _uiPriorityResumeJob?.cancel()
+            _uiPriorityResumeJob = null
+            _overlayPausedVideo = true
+            if (!_isZappingChannel) {
+                videoPlayerState.syncPause()
+            }
+        } else if (!shouldPause && _overlayPausedVideo) {
+            _overlayPausedVideo = false
+            if (!_isZappingChannel) {
+                videoPlayerState.syncPlay()
+            }
+        }
+    }
+
+    /**
+     * 交互优先：弹出面板、连续选台或唤起属性菜单时短暂让出视频解码资源，
+     * 确保 UI 首帧与遥控器操作丝滑响应，操作停顿后自动无缝恢复播放。
+     */
+    fun prioritizeUiBriefly(durationMs: Long = 280L) {
+        if (_isZappingChannel || _overlayPausedVideo) return
+        videoPlayerState.syncPause()
+        _uiPriorityResumeJob?.cancel()
+        _uiPriorityResumeJob = coroutineScope.launch {
+            delay(durationMs)
+            _uiPriorityResumeJob = null
+            if (!_isZappingChannel && !_overlayPausedVideo) {
+                videoPlayerState.syncPlay()
+            }
+        }
+    }
 
     private var _supportPlayback by mutableStateOf(false)
     val supportPlayback get() = _supportPlayback
@@ -300,7 +392,10 @@ class MainContentState(
     var isChannelScreenVisible
         get() = _isChannelScreenVisible
         set(value) {
-            _isChannelScreenVisible = value
+            if (_isChannelScreenVisible != value) {
+                _isChannelScreenVisible = value
+                syncOverlayVideoPause()
+            }
         }
 
     private var _isVideoPlayerControllerScreenVisible by mutableStateOf(false)
@@ -350,13 +445,17 @@ class MainContentState(
     var isIptvSourceScreenVisible
         get() = _isIptvSourceScreenVisible
         set(value) {
-            _isIptvSourceScreenVisible = value
+            if (_isIptvSourceScreenVisible != value) {
+                _isIptvSourceScreenVisible = value
+                syncOverlayVideoPause()
+            }
         }
 
     private var _isQuickOpScreenVisible by mutableStateOf(false)
     var isQuickOpScreenVisible
         get() = _isQuickOpScreenVisible
         set(value) {
+            if (value && !_isQuickOpScreenVisible) prioritizeUiBriefly(260L)
             _isQuickOpScreenVisible = value
         }
     
@@ -364,14 +463,20 @@ class MainContentState(
     var isEpgScreenVisible
         get() = _isEpgScreenVisible
         set(value) {
-            _isEpgScreenVisible = value
+            if (_isEpgScreenVisible != value) {
+                _isEpgScreenVisible = value
+                syncOverlayVideoPause()
+            }
         }
 
     private var _isChannelLineScreenVisible by mutableStateOf(false)
     var isChannelLineScreenVisible
         get() = _isChannelLineScreenVisible
         set(value) {
-            _isChannelLineScreenVisible = value
+            if (_isChannelLineScreenVisible != value) {
+                _isChannelLineScreenVisible = value
+                syncOverlayVideoPause()
+            }
         }
 
     private var _isPlaybackEndedOptionScreenVisible by mutableStateOf(false)
@@ -467,7 +572,7 @@ class MainContentState(
         }
 
         videoPlayerState.onError {
-            if (_currentPlaybackEpgProgramme != null) return@onError
+            if (_isZappingChannel || _currentPlaybackEpgProgramme != null) return@onError
 
             settingsViewModel.iptvChannelLinePlayableUrlList -= currentChannelLine.url
             settingsViewModel.iptvChannelLinePlayableHostList -= currentChannelLine.url.urlHost()
@@ -489,7 +594,7 @@ class MainContentState(
         }
 
         videoPlayerState.onInterrupt {
-            if (_isPlaybackEndedOptionScreenVisible) return@onInterrupt
+            if (_isZappingChannel || _isPlaybackEndedOptionScreenVisible) return@onInterrupt
             val now = System.currentTimeMillis()
             if (now - lastInterruptReloadAtMs > INTERRUPT_RELOAD_WINDOW_MS) {
                 interruptReloadAttempts = 0
@@ -523,7 +628,7 @@ class MainContentState(
         videoPlayerState.onIsBuffering { isBuffering ->
             if (isBuffering) {
                 _isTempChannelScreenVisible = true
-            } else {
+            } else if (!_isZappingChannel) {
                 scheduleTempChannelScreenHide()
             }
         }
@@ -555,7 +660,7 @@ class MainContentState(
             val name = _currentChannel.name
             val lineIdx = _currentChannelLineIdx
             delay(Constants.UI_TEMP_CHANNEL_SCREEN_SHOW_DURATION)
-            if (name == _currentChannel.name && lineIdx == _currentChannelLineIdx) {
+            if (!_isZappingChannel && name == _currentChannel.name && lineIdx == _currentChannelLineIdx) {
                 _isTempChannelScreenVisible = false
             }
         }
@@ -709,7 +814,7 @@ class MainContentState(
     /** 全部频道里换台；[preferredGroupName] 用于同台出现在多个分组时，以用户点选那一组的位置为起点 */
     private fun getAdjacentInFlatCatalog(step: Int, preferredGroupName: String? = null): Channel? {
         val channelGroupList = channelGroupListProvider()
-        val allChannels = channelGroupList.channelList
+        val allChannels = ensureFlatCatalog(channelGroupList)
         if (allChannels.isEmpty()) return null
         val currentIdx = flatCatalogIndex(channelGroupList, preferredGroupName)
         if (currentIdx < 0) return null
@@ -724,16 +829,18 @@ class MainContentState(
 
     private fun flatCatalogIndex(channelGroupList: ChannelGroupList, preferredGroupName: String?): Int {
         if (!preferredGroupName.isNullOrBlank()) {
-            val groupIdx = channelGroupList.indexOfFirst { it.name == preferredGroupName }
-            if (groupIdx >= 0) {
-                val idxInGroup = channelGroupList[groupIdx].channelList
-                    .indexOfFirst { it.name == _currentChannel.name }
-                if (idxInGroup >= 0) {
-                    return channelGroupList.take(groupIdx).sumOf { it.channelList.size } + idxInGroup
+            var offset = 0
+            for (group in channelGroupList) {
+                if (group.name == preferredGroupName) {
+                    val idxInGroup = group.channelList.indexOfFirst { it.name == _currentChannel.name }
+                    if (idxInGroup >= 0) return offset + idxInGroup
+                    break
                 }
+                offset += group.channelList.size
             }
         }
-        return channelGroupList.channelList.indexOfFirst { it.name == _currentChannel.name }
+        ensureFlatCatalog(channelGroupList)
+        return cachedFlatNameToIdx[_currentChannel.name] ?: -1
     }
 
     /** 指定分组内换台（跨分组换台关闭时） */
@@ -753,13 +860,13 @@ class MainContentState(
         return channels[resolvedIdx]
     }
 
-    /** 按用户起播时所在的列表换台；来源未知或当前台已不在列表里时返回 null，由调用方回退到分组逻辑 */
+    /** 按用户起播时所在的列表换台；最近观看列表会随播放重排，上下换台直接按完整频道目录顺次翻台 */
     private fun getAdjacentByChangeSource(step: Int): Channel? =
         when (Configs.iptvChannelChangeSource) {
             ChannelChangeSource.Auto -> null
             ChannelChangeSource.Favorite ->
                 if (step < 0) getPrevFavoriteChannel() else getNextFavoriteChannel()
-            ChannelChangeSource.History -> getAdjacentHistoryChannel(step)
+            ChannelChangeSource.History -> getAdjacentInFlatCatalog(step)
             ChannelChangeSource.All -> getAdjacentInFlatCatalog(step)
             ChannelChangeSource.Group -> {
                 val groupName = Configs.iptvChannelChangeGroupName
@@ -775,9 +882,9 @@ class MainContentState(
     private fun getAdjacentInCatalog(step: Int): Channel {
         val channelGroupList = channelGroupListProvider()
         if (Configs.iptvChannelChangeCrossGroup) {
-            val allChannels = channelGroupList.channelList
+            val allChannels = ensureFlatCatalog(channelGroupList)
             if (allChannels.isEmpty()) return _currentChannel
-            val currentIdx = channelGroupList.channelIdx(_currentChannel)
+            val currentIdx = cachedFlatNameToIdx[_currentChannel.name] ?: -1
             if (currentIdx < 0) {
                 return if (Configs.iptvChannelChangeListLoop) {
                     if (step < 0) allChannels.last() else allChannels.first()
@@ -816,7 +923,7 @@ class MainContentState(
         if (Configs.iptvChannelChangeSource != ChannelChangeSource.Auto) {
             return getAdjacentByChangeSource(-1) ?: getAdjacentInCatalog(-1)
         }
-        return getPrevFavoriteChannel() ?: getPrevHistoryChannel() ?: getAdjacentInCatalog(-1)
+        return getPrevFavoriteChannel() ?: getAdjacentInCatalog(-1)
     }
 
     private fun getNextChannel(): Channel {
@@ -824,7 +931,7 @@ class MainContentState(
         if (Configs.iptvChannelChangeSource != ChannelChangeSource.Auto) {
             return getAdjacentByChangeSource(1) ?: getAdjacentInCatalog(1)
         }
-        return getNextFavoriteChannel() ?: getNextHistoryChannel() ?: getAdjacentInCatalog(1)
+        return getNextFavoriteChannel() ?: getAdjacentInCatalog(1)
     }
 
     private fun getLineIdx(lineList: ChannelLineList, lineIdx: Int? = null): Int {
@@ -865,11 +972,20 @@ class MainContentState(
         isReplacePlaybackEpgProgramme: Boolean = true,
         /** 融合频道：把这次指定的线路写回融合频道的画面一路（自动换线、重载、恢复上次播放时不写） */
         persistFusionLine: Boolean = true,
+        fromZap: Boolean = false,
     ) {
+        _uiPriorityResumeJob?.cancel()
+        _uiPriorityResumeJob = null
+        _overlayPausedVideo = false
+        if (!fromZap) {
+            _pendingChannelZapJob?.cancel()
+            _pendingChannelZapJob = null
+            _isZappingChannel = false
+        }
         val isFusion = FusionListOps.fusionIdOf(channel) != null
         if (isFusion && playbackEpgProgramme != null) {
             // 融合频道一期不做回看 / 时移，一律按直播放
-            changeCurrentChannel(channel, lineIdx, persistFusionLine = persistFusionLine)
+            changeCurrentChannel(channel, lineIdx, persistFusionLine = persistFusionLine, fromZap = fromZap)
             return
         }
         // 融合频道没指定线路时从钉住的那条（排第一）开始，不按可播放记录挑
@@ -896,7 +1012,8 @@ class MainContentState(
         _webViewVideoFallbackActive = false
         if (!transientPlayback) settingsViewModel.iptvChannelLastPlay = channel
         // 换台/换线/更换回看节目视为新的播放目标，重置停滞自动重载计数
-        if (channel != _currentChannel ||
+        if (fromZap ||
+            channel != _currentChannel ||
             realLineIdx != _currentChannelLineIdx ||
             playbackEpgProgramme !== _currentPlaybackEpgProgramme
         ) {
@@ -907,7 +1024,8 @@ class MainContentState(
             playbackEpgProgramme == null &&
                 videoPlayerState.currentSpeed != 1f &&
                 (
-                    _currentPlaybackEpgProgramme != null ||
+                    fromZap ||
+                        _currentPlaybackEpgProgramme != null ||
                         channel != _currentChannel ||
                         realLineIdx != _currentChannelLineIdx
                     )
@@ -917,7 +1035,7 @@ class MainContentState(
         }
 
         if (!transientPlayback) settingsViewModel.iptvChannelLastPlayLineIdx = realLineIdx
-        if (channel == _currentChannel && realLineIdx != _currentChannelLineIdx) {
+        if (!fromZap && channel == _currentChannel && realLineIdx != _currentChannelLineIdx) {
             settingsViewModel.iptvChannelLinePlayableUrlList -= currentChannelLine.url
             settingsViewModel.iptvChannelLinePlayableHostList -= currentChannelLine.url.urlHost()
         }
@@ -928,6 +1046,7 @@ class MainContentState(
         }
 
         _currentChannel = channel
+        _loadedChannel = channel
         _currentChannelLineIdx = realLineIdx
         _supportPlayback = isSupportPlayback()
         if(isReplacePlaybackEpgProgramme){
@@ -1077,12 +1196,42 @@ class MainContentState(
         }
     }
 
+    /**
+     * 连续换台防抖：立即暂停旧流解码释放 CPU/GPU，毫秒级翻转信息条与当前频道状态，
+     * 等用户停顿后再真正切流加载视频；若翻回原频道则无缝恢复播放。
+     */
+    private fun zapCurrentChannel(target: Channel) {
+        if (target == _currentChannel && _pendingChannelZapJob == null) return
+        _uiPriorityResumeJob?.cancel()
+        _uiPriorityResumeJob = null
+        if (!_isZappingChannel) {
+            videoPlayerState.syncPause()
+        }
+        _currentChannel = target
+        _currentPlaybackEpgProgramme = null
+        _isZappingChannel = true
+        _isTempChannelScreenVisible = true
+        _tempChannelScreenHideJob?.cancel()
+        _pendingChannelZapJob?.cancel()
+        _pendingChannelZapJob = coroutineScope.launch {
+            delay(CHANNEL_ZAP_DEBOUNCE_MS)
+            _pendingChannelZapJob = null
+            _isZappingChannel = false
+            if (target == _loadedChannel) {
+                videoPlayerState.syncPlay()
+                scheduleTempChannelScreenHide()
+            } else {
+                changeCurrentChannel(target, fromZap = true)
+            }
+        }
+    }
+
     fun changeCurrentChannelToPrev() {
-        changeCurrentChannel(getPrevChannel())
+        zapCurrentChannel(getPrevChannel())
     }
 
     fun changeCurrentChannelToNext() {
-        changeCurrentChannel(getNextChannel())
+        zapCurrentChannel(getNextChannel())
     }
 
     fun changeCurrentChannelLineToPrev() {
@@ -1582,6 +1731,8 @@ class MainContentState(
         Configs.videoPlayerAiExecutionBackend = Configs.globalVideoPlayerAiExecutionBackend
     }
 }
+
+private const val CHANNEL_ZAP_DEBOUNCE_MS = 550L
 
 internal fun resolveGuidePlaybackProgramme(
     playback: EpgProgramme?,

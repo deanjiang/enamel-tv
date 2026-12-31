@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">TV Live</string>
+    <string name="app_name">TV</string>
     <string name="codec_detail_audio_bitrate_range_title">Bitrate range</string>
     <string name="codec_detail_audio_no_resolution">Audio decoders have no resolution or frame rate data.</string>
     <string name="codec_detail_color_formats_title">Color formats</string>

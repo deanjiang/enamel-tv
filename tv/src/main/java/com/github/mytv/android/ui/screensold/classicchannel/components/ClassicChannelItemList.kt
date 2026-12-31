@@ -1,9 +1,11 @@
 package com.github.mytv.android.ui.screensold.classicchannel.components
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.ScrollableDefaults
@@ -17,10 +19,20 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
+import com.github.mytv.android.ui.neu.NeuPalette
+import com.github.mytv.android.ui.neu.neuFocusPill
+import com.github.mytv.android.ui.neu.smoothBackground
 import com.github.mytv.android.ui.utils.Configs
 import com.github.mytv.android.ui.material.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -192,21 +204,15 @@ fun ClassicChannelItemList(
     LazyColumn(
         modifier = modifier
             .fillMaxHeight()
-            .width(280.dp)
+            .fillMaxWidth()
             .ifElse(
                 Configs.uiFocusOptimize,
-                // saveFocusRestorer 在组合期就取兜底项：用防抖回传后的索引（与实时焦点只差一个防抖窗口），
-                // 不读实时焦点 State，否则每按一次方向键整个列表容器都要重组。
                 Modifier.saveFocusRestorer {
                     itemFocusRequesterList.getOrElse(resolvedInitialChannelIndex) { FocusRequester.Default }
                 },
-            )
-            .scrollFadingEdges(listState),
+            ),
         state = listState,
-        contentPadding = PaddingValues(
-            horizontal = ClassicListHorizontalPadding,
-            vertical = ClassicChannelListVerticalPadding,
-        ),
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(ClassicChannelListSpacing),
         bringIntoViewSpec = anchorBringIntoViewSpec,
     ) { _ ->
@@ -281,8 +287,8 @@ internal fun rememberClassicChannelListState(
     LazyListState(firstVisibleItemIndex = max(0, initialChannelIndex - ClassicChannelAnchorRows))
 }
 
-private val ClassicChannelListVerticalPadding = 12.dp
-private val ClassicChannelListSpacing = 12.dp
+private val ClassicChannelListVerticalPadding = 2.dp
+private val ClassicChannelListSpacing = 3.dp
 
 /** 聚焦行上方保留的行数：焦点固定在第 3 行 */
 private const val ClassicChannelAnchorRows = 2
@@ -330,14 +336,8 @@ private fun ClassicChannelItem(
         provider = recentEpgProgrammeProvider,
         enabled = true,
     )
-    val showFullItem = isFocused || isSelected
     val nowProgramme = recentEpgProgramme?.now
-    val videoOverlay = LocalDynamicCinemaTokens.current.videoOverlay
-    // 聚焦行里主题色元素用焦点强调色，次要文字用焦点内容色 74%
-    val accentColor = if (isFocused) videoOverlay.focus.accent else videoOverlay.accent
-    val supportingColor = if (isFocused) videoOverlay.focus.content.copy(alpha = 0.74f) else videoOverlay.contentVariant
-    // 正在播放：三竖条（lambda 无条件创建，按状态决定是否传入）
-    val playingIndicator: @Composable () -> Unit = { PlayingIndicator(color = accentColor) }
+    val focusT = if (isFocused) 1f else 0f
 
     val initialFocused = initialFocusedProvider()
     val shouldRequestInitialFocus = shouldRequestInitialFocusProvider()
@@ -349,121 +349,106 @@ private fun ClassicChannelItem(
     }
 
     Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(54.dp)
+            .neuFocusPill(12.dp) { focusT }
+            .focusRequester(focusRequester)
+            .onFocusChanged {
+                isFocused = it.isFocused
+                if (it.isFocused) onChannelFocused()
+            }
+            .handleKeyEvents(
+                onSelect = onChannelSelected,
+                onLongSelect = onChannelFavoriteToggle,
+            )
+            .focusable(interactionSource = interactionSource)
+            .padding(start = 8.dp, end = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 台标直接放在渐变上，不加底板；没有台标时只显示文字
-        val showChannelNo = Configs.uiClassicShowChannelNo
-        Box(modifier = Modifier.width(if (showChannelNo) 120.dp else 60.dp).fillMaxHeight()) {
-            if (showChannelNo) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        channel.no,
-                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                        color = videoOverlay.contentVariant,
-                        maxLines = 1,
-                    )
-                    ChannelsChannelItemLogo(
-                        modifier = Modifier.weight(1f).fillMaxHeight().aspectRatio(16 / 9f),
-                        channelProvider = { channel },
-                    ) {
-                        Text(
-                            channel.name.take(1),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = videoOverlay.contentVariant,
-                        )
-                    }
-                }
-            } else {
-                ChannelsChannelItemLogo(
-                    modifier = Modifier.align(Alignment.Center),
-                    channelProvider = { channel },
-                ) {
-                    Text(
-                        channel.no,
-                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                        color = videoOverlay.contentVariant,
-                        modifier = Modifier.padding(vertical = 10.dp),
+        // 3dp Coral focus bar (matches Aerial TV & SmartTube)
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .height(20.dp)
+                .graphicsLayer { alpha = focusT }
+                .clip(RoundedCornerShape(2.dp))
+                .background(NeuPalette.Accent)
+        )
+
+        // Tabular channel number (skip synthetic "00" for history/favorite rows)
+        if (Configs.uiClassicShowChannelNo && channel.index >= 0 && channel.no.isNotBlank() && channel.no != "00") {
+            Text(
+                text = channel.no,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = if (isSelected) NeuPalette.Accent else NeuPalette.TertiaryLabel,
+                maxLines = 1,
+                modifier = Modifier.width(22.dp),
+            )
+        }
+
+        // Crisp dark-slate rounded badge so both white & colorful TV logos read clearly on porcelain
+        Box(
+            modifier = Modifier
+                .size(width = 44.dp, height = 28.dp)
+                .smoothBackground(NeuPalette.LogoPlate, 7.dp)
+                .padding(horizontal = 5.dp, vertical = 3.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            ChannelsChannelItemLogo(
+                modifier = Modifier.fillMaxSize(),
+                channelProvider = { channel },
+            ) {
+                Text(
+                    text = channel.name.take(2),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = NeuPalette.HudLabel,
+                    maxLines = 1,
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = channel.name,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontSize = 14.sp,
+                    fontWeight = if (isFocused || isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                ),
+                color = if (isSelected && !isFocused) NeuPalette.Accent else NeuPalette.Label,
+            )
+            if (nowProgramme != null && nowProgramme.title.isNotBlank()) {
+                Text(
+                    text = nowProgramme.title,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                    color = if (isFocused) NeuPalette.Label.copy(alpha = 0.72f) else NeuPalette.SecondaryLabel,
+                )
+                if (showEpgProgrammeProgress) {
+                    EpgProgressLine(
+                        progress = nowProgramme.progress(),
+                        color = NeuPalette.Accent,
+                        modifier = Modifier
+                            .padding(top = 1.dp)
+                            .width(110.dp)
+                            .height(2.dp),
                     )
                 }
             }
         }
 
-        Box(modifier = modifier) {
-            // 行不画框：焦点是焦点胶囊；正在播放 = 主题色加粗 + 三竖条，不填色块
-            DenseListItem(
-                modifier = Modifier
-                    .focusRequester(focusRequester)
-                    .onFocusChanged {
-                        isFocused = it.isFocused
-                        if (it.isFocused) onChannelFocused()
-                    }
-                    .handleKeyEvents(
-                        onSelect = onChannelSelected,
-                        onLongSelect = onChannelFavoriteToggle
-                    ),
-                shape = shape,
-                color = Color.Transparent,
-                focusedContainerColor = videoOverlay.focus.container,
-                selectedContainerColor = Color.Transparent,
-                contentColor = videoOverlay.content,
-                focusedContentColor = if (isSelected) videoOverlay.focus.accent else videoOverlay.focus.content,
-                selectedContentColor = videoOverlay.accent,
-                selected = isSelected,
-                headlineContent = {
-                    Text(
-                        channel.name,
-                        maxLines = 1,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = if (isSelected) FontWeight.Bold else null,
-                        modifier = Modifier.ifElse(isFocused, Modifier.basicMarquee()),
-                    )
-                },
-                supportingContent = {
-                    Column {
-                        Text(
-                            text = nowProgramme?.title ?: "",
-                            maxLines = 1,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = supportingColor,
-                            modifier = Modifier.ifElse(isFocused, Modifier.basicMarquee()),
-                        )
-                        // 节目进度：2dp 细线，只画已播部分（单节点 drawBehind，替代 M3 指示器的轨道/语义/指示器开销）
-                        if (showEpgProgrammeProgress && nowProgramme != null) {
-                            EpgProgressLine(
-                                progress = nowProgramme.progress(),
-                                color = accentColor,
-                                modifier = Modifier
-                                    .padding(top = 4.dp)
-                                    .width(120.dp)
-                                    .height(2.dp),
-                            )
-                        }
-                    }
-                },
-                trailingContent = if (isSelected) playingIndicator else null,
-                interactionSource = interactionSource,
-                isFocused = isFocused,
-            )
-            // if (showEpgProgrammeProgress) {
-            //     recentEpgProgramme?.now?.let { nnNowEpgProgramme ->
-            //         ProgressBar(
-            //             progress = nnNowEpgProgramme.progress(),
-            //             modifier = modifier.align(Alignment.BottomStart).height(5.dp),
-            //             colors = ProgressBarColors(
-            //                 barColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
-            //                 progressColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
-            //             ),
-            //             amplitude = { 0f },
-            //         )
-            //     }
-            // }
+        if (isSelected) {
+            PlayingIndicator(color = NeuPalette.Accent)
         }
     }
 }
@@ -479,15 +464,11 @@ private fun EpgProgressLine(
     color: Color,
     modifier: Modifier = Modifier,
 ) {
-    val animated by animateFloatAsState(
-        targetValue = progress.coerceIn(0f, 1f),
-        animationSpec = ProgressIndicatorDefaults.ProgressAnimationSpec,
-        label = "epgProgressLine",
-    )
+    val clamped = progress.coerceIn(0f, 1f)
     Box(
         modifier = modifier.drawBehind {
-            if (animated > 0f) {
-                drawRect(color = color, size = Size(size.width * animated, size.height))
+            if (clamped > 0f) {
+                drawRect(color = color, size = Size(size.width * clamped, size.height))
             }
         },
     )

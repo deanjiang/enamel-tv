@@ -1,5 +1,7 @@
 package com.github.mytv.android.ui.screensold.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,8 +16,11 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
@@ -24,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,16 +40,22 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import android.view.KeyEvent
+import com.github.mytv.android.ui.neu.NeuPalette
+import com.github.mytv.android.ui.neu.neuFocusPill
 import com.github.mytv.android.ui.theme.LocalDynamicCinemaTokens
 import com.github.mytv.android.ui.utils.handleKeyEvents
 import com.github.mytv.android.ui.utils.isPortraitLayout
 import com.github.mytv.core.designsystem.Icon.Filled
+
+/** True inside Aerial Ceramic floating light panels (Drawer, ClassicChannelScreen). */
+val LocalCeramicSurface = compositionLocalOf { false }
 
 /**
  * 视频浮层（右侧选择面板、节目单、播放控制）里一个可聚焦元素的配色。
@@ -62,10 +74,24 @@ data class OverlayItemColors(
     val variant: Color,
     /** 已选 / 直播 / 进度 */
     val accent: Color,
+    /** Aerial Ceramic 模式标记（由 neuFocusPill 绘制焦点胶囊） */
+    val ceramic: Boolean = false,
+    val focused: Boolean = false,
 )
 
 @Composable
 fun overlayItemColors(isFocused: Boolean): OverlayItemColors {
+    if (LocalCeramicSurface.current) {
+        return OverlayItemColors(
+            container = Color.Transparent,
+            border = null,
+            content = NeuPalette.Label,
+            variant = if (isFocused) NeuPalette.Label.copy(alpha = 0.72f) else NeuPalette.SecondaryLabel,
+            accent = NeuPalette.Accent,
+            ceramic = true,
+            focused = isFocused,
+        )
+    }
     val dynamicCinema = LocalDynamicCinemaTokens.current
     val inOverlay = !isPortraitLayout()
     val focus = if (inOverlay) dynamicCinema.videoOverlay.focus else dynamicCinema.focus
@@ -84,11 +110,18 @@ fun overlayItemColors(isFocused: Boolean): OverlayItemColors {
             inOverlay -> dynamicCinema.videoOverlay.accent
             else -> MaterialTheme.colorScheme.primary
         },
+        ceramic = false,
+        focused = isFocused,
     )
 }
 
-/** 焦点胶囊：只在聚焦时有底色（方案 B 再加描边），不缩放、不变形 */
+/** 焦点胶囊：陶瓷面板下用 Aerial TV 凸起瓷白胶囊（neuFocusPill），否则沿用主题胶囊 */
+@Composable
 fun Modifier.overlayItemBackground(colors: OverlayItemColors, shape: Shape): Modifier {
+    if (colors.ceramic) {
+        val focusT = if (colors.focused) 1f else 0f
+        return this.neuFocusPill(12.dp) { focusT }
+    }
     val border = colors.border
     return background(colors.container, shape)
         .then(if (border != null) Modifier.border(border, shape) else Modifier)
@@ -141,13 +174,23 @@ fun OverlayListItem(
         Row(
             modifier = modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = 48.dp)
+                .defaultMinSize(minHeight = 44.dp)
                 .overlayItemBackground(colors, shape)
                 .focusable(interactionSource = interactionSource)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            if (colors.ceramic) {
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .height(16.dp)
+                        .graphicsLayer { alpha = if (isFocused) 1f else 0f }
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(NeuPalette.Accent)
+                )
+            }
             if (leadingIcon != null) {
                 Icon(
                     imageVector = leadingIcon,

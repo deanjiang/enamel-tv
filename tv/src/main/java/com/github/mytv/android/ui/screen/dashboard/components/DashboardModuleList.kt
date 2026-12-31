@@ -135,7 +135,6 @@ internal fun dashboardModules(
     add(DashboardModuleSpec(
         imageVector = Outlined.TvGuide,
         title = R.string.ui_dashboard_module_epg_guide,
-        tag = "BETA",
         onSelected = toEPGScreen,
     ))
     add(DashboardModuleSpec(
@@ -147,21 +146,6 @@ internal fun dashboardModules(
         imageVector = Outlined.Settings,
         title = R.string.ui_dashboard_module_settings,
         onSelected = toSettingsScreen,
-    ))
-    add(DashboardModuleSpec(
-        imageVector = Outlined.Cards,
-        title = R.string.ui_dashboard_module_multi_view,
-        onSelected = toMultiViewScreen,
-    ))
-    add(DashboardModuleSpec(
-        imageVector = Outlined.CloudUpload,
-        title = R.string.ui_dashboard_module_push,
-        onSelected = toPushScreen,
-    ))
-    add(DashboardModuleSpec(
-        imageVector = Outlined.Info,
-        title = R.string.ui_dashboard_module_about,
-        onSelected = toAboutScreen,
     ))
 }
 

@@ -195,31 +195,47 @@ fun dynamicCinemaTokens(
     val scale = if (lowPerformance) 1f else 1.04f
     val pressedScale = if (lowPerformance) 1f else 0.98f
 
-    val focus = when (TV_FOCUS_SCHEME) {
-        FocusScheme.Inverse -> DynamicCinemaFocus(
-            container = colorScheme.inverseSurface,
-            content = colorScheme.inverseOnSurface,
-            accent = colorScheme.inversePrimary,
-            border = Color.Transparent,
-            scale = scale,
-            pressedScale = pressedScale,
-        )
-
-        FocusScheme.PrimaryContainer -> DynamicCinemaFocus(
-            container = colorScheme.primaryContainer,
-            content = colorScheme.onPrimaryContainer,
+    val focus = if (isLight) {
+        // Aerial Ceramic light focus: lifted pure-white porcelain tile with refined Coral edge
+        DynamicCinemaFocus(
+            container = Color(0xFFFFFFFF),
+            content = Color(0xFF1C1C1E),
             accent = colorScheme.primary,
-            border = colorScheme.primary,
+            border = colorScheme.primary.copy(alpha = 0.72f),
+            ringWidth = 1.5.dp,
             scale = scale,
             pressedScale = pressedScale,
         )
+    } else {
+        when (TV_FOCUS_SCHEME) {
+            FocusScheme.Inverse -> DynamicCinemaFocus(
+                container = colorScheme.inverseSurface,
+                content = colorScheme.inverseOnSurface,
+                accent = colorScheme.inversePrimary,
+                border = Color.Transparent,
+                scale = scale,
+                pressedScale = pressedScale,
+            )
+
+            FocusScheme.PrimaryContainer -> DynamicCinemaFocus(
+                container = colorScheme.primaryContainer,
+                content = colorScheme.onPrimaryContainer,
+                accent = colorScheme.primary,
+                border = colorScheme.primary,
+                scale = scale,
+                pressedScale = pressedScale,
+            )
+        }
     }
 
-    // 视频浮层跟随主题，焦点与页面一致；方案 B 的强调色压在 primaryContainer 上，改用 onPrimaryContainer
-    val overlayFocus = when (TV_FOCUS_SCHEME) {
-        FocusScheme.Inverse -> focus
-
-        FocusScheme.PrimaryContainer -> focus.copy(accent = colorScheme.onPrimaryContainer)
+    // 视频浮层跟随主题，焦点与页面一致
+    val overlayFocus = if (isLight) {
+        focus
+    } else {
+        when (TV_FOCUS_SCHEME) {
+            FocusScheme.Inverse -> focus
+            FocusScheme.PrimaryContainer -> focus.copy(accent = colorScheme.onPrimaryContainer)
+        }
     }
 
     return DynamicCinemaTokens(
@@ -234,7 +250,7 @@ fun dynamicCinemaTokens(
         ),
         focus = focus,
         state = DynamicCinemaState(
-            card = if (isLight) colorScheme.surfaceContainerLowest else colorScheme.surfaceContainerHigh,
+            card = if (isLight) colorScheme.surfaceContainer else colorScheme.surfaceContainerHigh,
             selected = colorScheme.secondaryContainer,
             onSelected = colorScheme.onSecondaryContainer,
             live = colorScheme.primary,

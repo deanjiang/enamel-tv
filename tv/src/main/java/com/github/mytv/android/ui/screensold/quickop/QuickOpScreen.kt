@@ -18,21 +18,31 @@ import com.github.mytv.core.data.entities.channel.ChannelList
 import com.github.mytv.core.data.entities.epg.EpgList
 import com.github.mytv.core.data.entities.epg.EpgList.Companion.recentProgramme
 import com.github.mytv.core.data.entities.epg.EpgProgramme
+import com.github.mytv.core.data.entities.epg.EpgProgrammeRecent
 import com.github.mytv.android.ui.material.VideoOverlayEdge
 import com.github.mytv.android.ui.material.VideoOverlayScrim
 import com.github.mytv.android.ui.material.VideoOverlayScrimDefaults
 import com.github.mytv.android.ui.screen.live.channels.components.LiveChannelsChannelInfo
 import com.github.mytv.android.ui.screen.settings.SettingsSubCategories
-import com.github.mytv.android.ui.screensold.channel.ChannelScreenTopRight
+import com.github.mytv.android.ui.screensold.channel.ChannelTempHudContent
 import com.github.mytv.android.ui.screensold.components.rememberScreenAutoCloseState
 import com.github.mytv.android.ui.screensold.quickop.components.QuickOpBtnList
 import com.github.mytv.android.ui.screensold.videoplayer.player.VideoPlayer
 import com.github.mytv.android.ui.theme.MyTvTheme
 import com.github.mytv.android.ui.tooling.PreviewWithLayoutGrids
 import com.github.mytv.android.ui.utils.Configs
+import android.os.SystemClock
+import android.view.KeyEvent
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import dev.chrisbanes.haze.HazeState
+import com.github.mytv.android.ui.neu.NeuPalette
+import com.github.mytv.android.ui.neu.appleGlassHud
 import com.github.mytv.android.ui.rememberChildPadding
 import com.github.mytv.android.ui.theme.LocalDynamicCinemaTokens
 
@@ -49,6 +59,8 @@ fun QuickOpScreen(
     videoPlayerRealtimeBitrateProvider: () -> Int? = { null },
     videoPlayerIndicatorProvider:()-> Boolean = { true },
     isFavoriteProvider: () -> Boolean = { false },
+    isZappingProvider: () -> Boolean = { false },
+    recentEpgProgrammeProvider: ((Channel) -> EpgProgrammeRecent?)? = null,
     onShowIptvSource: () -> Unit = {},
     onShowEpg: () -> Unit = {},
     onShowChannelLine: () -> Unit = {},
@@ -68,18 +80,51 @@ fun QuickOpScreen(
     onClearCache: () -> Unit = {},
     toSettingsScreen: (SettingsSubCategories?) -> Unit = {},
     toDashboardScreen: () -> Unit = {},
+    onChannelUp: () -> Unit = {},
+    onChannelDown: () -> Unit = {},
     onClose: () -> Unit = {},
 ) {
     val screenAutoCloseState = rememberScreenAutoCloseState(onTimeout = onClose)
+    val lastZapAtMs = remember { mutableLongStateOf(0L) }
 
     Box(
         modifier = modifier
+            .onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown) {
+                    when (event.nativeKeyEvent.keyCode) {
+                        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
+                            val now = SystemClock.uptimeMillis()
+                            if (event.nativeKeyEvent.repeatCount == 0 || now - lastZapAtMs.longValue >= 85L) {
+                                lastZapAtMs.longValue = now
+                                screenAutoCloseState.active()
+                                onChannelUp()
+                            }
+                            true
+                        }
+                        KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                            val now = SystemClock.uptimeMillis()
+                            if (event.nativeKeyEvent.repeatCount == 0 || now - lastZapAtMs.longValue >= 85L) {
+                                lastZapAtMs.longValue = now
+                                screenAutoCloseState.active()
+                                onChannelDown()
+                            }
+                            true
+                        }
+                        else -> false
+                    }
+                } else if (event.type == KeyEventType.KeyUp) {
+                    when (event.nativeKeyEvent.keyCode) {
+                        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP,
+                        KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> true
+                        else -> false
+                    }
+                } else {
+                    false
+                }
+            }
             .pointerInput(Unit) { detectTapGestures { onClose() } }
             .fillMaxSize(),
     ) {
-        // 底部信息已有频道号，右上角只显示日期时间
-        ChannelScreenTopRight(modifier = Modifier.align(Alignment.TopEnd))
-
         QuickOpScreenBottom(
             hazeStateProvider = hazeStateProvider,
             currentChannelProvider = currentChannelProvider,
@@ -91,6 +136,8 @@ fun QuickOpScreen(
             videoPlayerRealtimeBitrateProvider = videoPlayerRealtimeBitrateProvider,
             videoPlayerIndicatorProvider = videoPlayerIndicatorProvider,
             isFavoriteProvider = isFavoriteProvider,
+            isZappingProvider = isZappingProvider,
+            recentEpgProgrammeProvider = recentEpgProgrammeProvider,
             onShowIptvSource = onShowIptvSource,
             onShowEpg = onShowEpg,
             onShowChannelLine = onShowChannelLine,
@@ -131,6 +178,8 @@ private fun QuickOpScreenBottom(
     videoPlayerRealtimeBitrateProvider: () -> Int? = { null },
     videoPlayerIndicatorProvider:()-> Boolean = { true },
     isFavoriteProvider: () -> Boolean = { false },
+    isZappingProvider: () -> Boolean = { false },
+    recentEpgProgrammeProvider: ((Channel) -> EpgProgrammeRecent?)? = null,
     onShowIptvSource: () -> Unit = {},
     onShowEpg: () -> Unit = {},
     onShowChannelLine: () -> Unit = {},
@@ -154,39 +203,31 @@ private fun QuickOpScreenBottom(
     val epgSourceFollowIptv = Configs.epgSourceFollowIptv
     val childPadding = rememberChildPadding()
     val dynamicCinema = LocalDynamicCinemaTokens.current
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 24.dp, vertical = 24.dp),
+    ) {
         Box(
             modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth(),
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .appleGlassHud(24.dp),
         ) {
-            VideoOverlayScrim(
-                edge = VideoOverlayEdge.Bottom,
-                hazeState = hazeStateProvider(),
-                modifier = Modifier.matchParentSize(),
-            )
-
-            // 操作按钮贴近屏幕底边，只留 12dp（与改版前一致），不再垫整段安全区边距
             Column(
-                modifier = Modifier.padding(top = VideoOverlayScrimDefaults.VerticalExtent, bottom = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(24.dp),
+                modifier = Modifier.padding(top = 18.dp, bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                CompositionLocalProvider(LocalContentColor provides dynamicCinema.videoOverlay.content) {
-                    LiveChannelsChannelInfo(
-                        modifier = Modifier.padding(start = childPadding.start, end = childPadding.end),
-                        channelProvider = currentChannelProvider,
-                        channelLineIdxProvider = currentChannelLineIdxProvider,
-                        recentEpgProgrammeProvider = {
-                            epgListProvider().recentProgramme(currentChannelProvider(), epgSourceFollowIptv)
-                        },
-                        isInTimeShiftProvider = isInTimeShiftProvider,
-                        currentPlaybackEpgProgrammeProvider = currentPlaybackEpgProgrammeProvider,
-                        playerMetadataProvider = videoPlayerMetadataProvider,
-                        realtimeBitrateProvider = videoPlayerRealtimeBitrateProvider,
-                        showProgrammeDetail = false,
-                        isFavoriteProvider = isFavoriteProvider,
-                    )
-                }
+                QuickOpChannelHeader(
+                    currentChannelProvider = currentChannelProvider,
+                    epgListProvider = epgListProvider,
+                    recentEpgProgrammeProvider = recentEpgProgrammeProvider,
+                    epgSourceFollowIptv = epgSourceFollowIptv,
+                    isInTimeShiftProvider = isInTimeShiftProvider,
+                    currentPlaybackEpgProgrammeProvider = currentPlaybackEpgProgrammeProvider,
+                    videoPlayerMetadataProvider = videoPlayerMetadataProvider,
+                    isZappingProvider = isZappingProvider,
+                )
 
                 QuickOpBtnList(
                     channelProvider = currentChannelProvider,
@@ -215,6 +256,50 @@ private fun QuickOpScreenBottom(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun QuickOpChannelHeader(
+    currentChannelProvider: () -> Channel,
+    epgListProvider: () -> EpgList,
+    recentEpgProgrammeProvider: ((Channel) -> EpgProgrammeRecent?)?,
+    epgSourceFollowIptv: Boolean,
+    isInTimeShiftProvider: () -> Boolean,
+    currentPlaybackEpgProgrammeProvider: () -> EpgProgramme?,
+    videoPlayerMetadataProvider: () -> VideoPlayer.Metadata,
+    isZappingProvider: () -> Boolean,
+) {
+    val channel = currentChannelProvider()
+    val isZapping = isZappingProvider()
+    val recentEpg = recentEpgProgrammeProvider?.invoke(channel)
+        ?: epgListProvider().recentProgramme(channel, epgSourceFollowIptv)
+    val nowProg = currentPlaybackEpgProgrammeProvider() ?: recentEpg?.now
+    val videoMeta = if (isZapping) null else videoPlayerMetadataProvider().video
+    val videoHeight = videoMeta?.height ?: 0
+    val resTag = when {
+        videoHeight <= 0 -> null
+        videoHeight >= 2160 -> "4K"
+        videoHeight >= 1080 -> "1080P"
+        videoHeight >= 720 -> "720P"
+        else -> "${videoHeight}P"
+    }
+    val fpsTag = videoMeta?.frameRate?.takeIf { it >= 24f }?.let { "${it.toInt()}fps" }
+
+    CompositionLocalProvider(LocalContentColor provides NeuPalette.HudLabel) {
+        ChannelTempHudContent(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp),
+            channel = channel,
+            nowProg = nowProg,
+            nextProg = null,
+            resTag = resTag,
+            fpsTag = fpsTag,
+            isInTimeShift = isInTimeShiftProvider(),
+            deferLogoLoad = isZapping,
+            compact = true,
+        )
     }
 }
 

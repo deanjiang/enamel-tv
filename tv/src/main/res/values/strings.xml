@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">电视直播</string>
+    <string name="app_name">电视</string>
     <string name="codec_detail_audio_bitrate_range_title">码率范围</string>
     <string name="codec_detail_audio_no_resolution">音频解码器没有分辨率和帧率数据。</string>
     <string name="codec_detail_color_formats_title">颜色格式</string>

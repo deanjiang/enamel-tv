@@ -1,10 +1,40 @@
 package com.github.mytv.android.ui.theme
 
+import android.os.Build
+import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Typography
-import com.github.mytv.core.designsystem.theme.GoogleSansFlex
+import com.github.mytv.android.R
+
+@OptIn(ExperimentalTextApi::class)
+private fun interFamily(opticalSize: Float): FontFamily =
+    if (Build.VERSION.SDK_INT < 26) {
+        FontFamily.SansSerif
+    } else {
+        FontFamily(
+            (3..8).map { i ->
+                val w = i * 100
+                Font(
+                    R.font.inter,
+                    FontWeight(w),
+                    variationSettings = FontVariation.Settings(
+                        FontVariation.weight(w),
+                        FontVariation.Setting("opsz", opticalSize),
+                    ),
+                )
+            }
+        )
+    }
+
+val InterUiFont: FontFamily = interFamily(14f)
+val InterDisplayFont: FontFamily = interFamily(32f)
+
+private val GoogleSansFlex = InterUiFont
 
 val Typography = Typography(
     displayLarge = TextStyle(

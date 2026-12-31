@@ -86,6 +86,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY) }
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         orientationController = PlayerOrientationController(this) { landscapeOverrideState.value = it }

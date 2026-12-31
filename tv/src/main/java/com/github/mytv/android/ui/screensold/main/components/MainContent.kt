@@ -70,6 +70,7 @@ import com.github.mytv.core.data.entities.epg.EpgList
 import com.github.mytv.core.data.entities.epg.EpgList.Companion.match
 import com.github.mytv.core.data.entities.epg.EpgList.Companion.recentProgramme
 import com.github.mytv.core.data.entities.epg.EpgProgramme
+import com.github.mytv.core.data.entities.epg.EpgProgrammeRecent
 import com.github.mytv.core.data.entities.epg.EpgProgrammeReserveList
 import com.github.mytv.core.data.entities.iptvsource.IptvSource
 import com.github.mytv.core.data.entities.iptvsource.IptvSourceList
@@ -114,6 +115,7 @@ import com.github.mytv.android.ui.screensold.datetime.DatetimeScreen
 import com.github.mytv.android.ui.screensold.epg.EpgProgrammeProgressScreen
 import com.github.mytv.android.ui.screensold.epg.EpgScreen
 import com.github.mytv.android.ui.screensold.epgreverse.EpgReverseScreen
+import com.github.mytv.android.ui.screensold.videoplayer.player.VideoPlayer
 import com.github.mytv.android.ui.screensold.quickop.QuickOpScreen
 import com.github.mytv.android.ui.screensold.subtitletracks.SubtitleTracksScreen
 import com.github.mytv.android.ui.screensold.iptvsource.IptvSourceScreen
@@ -156,6 +158,7 @@ import com.github.mytv.android.X5CorePreLoadService
 import com.github.mytv.android.R
 import java.util.TimeZone
 import kotlin.math.abs
+import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -371,13 +374,16 @@ fun MainContent(
 
     LaunchedEffect(mainContentState, videoPlayerState) {
         snapshotFlow {
+            if (mainContentState.isZappingChannel) return@snapshotFlow null
             listOf(
                 videoPlayerState.isPlaying,
                 videoPlayerState.isBuffering,
                 mainContentState.currentChannel.name,
                 mainContentState.currentEpgProgramme?.title,
             )
-        }.distinctUntilChanged().collect { BackgroundPlayBridge.invalidate() }
+        }.distinctUntilChanged().collect {
+            if (it != null) BackgroundPlayBridge.invalidate()
+        }
     }
 
     // 投屏推送（DLNA / Google Cast / AirPlay 视频）：CastReceiverService 随 PlayerActivity Intent
@@ -591,6 +597,22 @@ fun MainContent(
     // 已有焦点（包括刚弹出的提示框）时不抢。
     val rootFocusRequester = remember { FocusRequester() }
     var rootHasFocus by remember { mutableStateOf(false) }
+    val lastInstantZapAtMs = remember { mutableLongStateOf(0L) }
+    val hasActiveOverlay: () -> Boolean = {
+        mainContentState.isChannelScreenVisible ||
+            mainContentState.isQuickOpScreenVisible ||
+            mainContentState.isEpgScreenVisible ||
+            mainContentState.isIptvSourceScreenVisible ||
+            mainContentState.isChannelLineScreenVisible ||
+            mainContentState.isVideoPlayerControllerScreenVisible ||
+            mainContentState.isVideoPlayerDisplayModeScreenVisible ||
+            mainContentState.isVideoPlayerCoreScreenVisible ||
+            mainContentState.isVideoTracksScreenVisible ||
+            mainContentState.isAudioTracksScreenVisible ||
+            mainContentState.isSubtitleTracksScreenVisible ||
+            mainContentState.isCastScreenVisible ||
+            mainContentState.isPlaybackEndedOptionScreenVisible
+    }
     LaunchedEffect(Unit) {
         repeat(2) {
             withFrameNanos { }
@@ -615,7 +637,53 @@ fun MainContent(
                 .focusRequester(rootFocusRequester)
                 .popupable()
                 .backKeyHandler(onBackPressed = handleBack)
-                .hazeSource(state = hazeState)
+                .onPreviewKeyEvent { event ->
+                    if (isPortrait || hasActiveOverlay()) return@onPreviewKeyEvent false
+                    val native = event.nativeKeyEvent
+                    val code = native.keyCode
+                    when (code) {
+                        android.view.KeyEvent.KEYCODE_DPAD_UP,
+                        android.view.KeyEvent.KEYCODE_CHANNEL_UP -> {
+                            val action = Configs.keyDownEventUp
+                            if (action != KeyDownAction.ChangeCurrentChannelToNext &&
+                                action != KeyDownAction.ChangeCurrentChannelToPrev
+                            ) return@onPreviewKeyEvent false
+                            if (event.type == KeyEventType.KeyDown) {
+                                val now = android.os.SystemClock.uptimeMillis()
+                                if (native.repeatCount == 0 || now - lastInstantZapAtMs.longValue >= 85L) {
+                                    lastInstantZapAtMs.longValue = now
+                                    dispatchControlAction(action)
+                                }
+                            }
+                            true
+                        }
+                        android.view.KeyEvent.KEYCODE_DPAD_DOWN,
+                        android.view.KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                            val action = Configs.keyDownEventDown
+                            if (action != KeyDownAction.ChangeCurrentChannelToNext &&
+                                action != KeyDownAction.ChangeCurrentChannelToPrev
+                            ) return@onPreviewKeyEvent false
+                            if (event.type == KeyEventType.KeyDown) {
+                                val now = android.os.SystemClock.uptimeMillis()
+                                if (native.repeatCount == 0 || now - lastInstantZapAtMs.longValue >= 85L) {
+                                    lastInstantZapAtMs.longValue = now
+                                    dispatchControlAction(action)
+                                }
+                            }
+                            true
+                        }
+                        android.view.KeyEvent.KEYCODE_MENU,
+                        android.view.KeyEvent.KEYCODE_INFO -> {
+                            if (event.type == KeyEventType.KeyDown && native.repeatCount == 0) {
+                                mainContentState.prioritizeUiBriefly(260L)
+                                mainContentState.isQuickOpScreenVisible = true
+                            }
+                            true
+                        }
+                        else -> false
+                    }
+                }
+                .ifElse(isPortrait, Modifier.hazeSource(state = hazeState))
                 .handleKeyEvents(
                     onUp = {
                         dispatchControlAction(Configs.keyDownEventUp)
@@ -633,21 +701,41 @@ fun MainContent(
                         dispatchControlAction(Configs.keyDownEventLongUp)
                     },
                     onLongPressStartUp = {
-                        handleLongPressSeek(Configs.keyDownEventLongUp, isPressStart = true)
+                        val action = Configs.keyDownEventLongUp
+                        if (action.isSeekAction()) {
+                            handleLongPressSeek(action, isPressStart = true)
+                        } else if (action == KeyDownAction.ChangeCurrentChannelToNext ||
+                            action == KeyDownAction.ChangeCurrentChannelToPrev
+                        ) {
+                            dispatchControlAction(action)
+                        }
                     },
                     onLongPressEndUp = {
                         val action = Configs.keyDownEventLongUp
-                        if (!action.isSeekAction()) {
+                        if (!action.isSeekAction() &&
+                            action != KeyDownAction.ChangeCurrentChannelToNext &&
+                            action != KeyDownAction.ChangeCurrentChannelToPrev
+                        ) {
                             dispatchControlAction(action)
                         }
                     },
                     onContinuousLongUp = {
-                        handleLongPressSeek(Configs.keyDownEventLongUp, isPressStart = false)
+                        val action = Configs.keyDownEventLongUp
+                        if (action.isSeekAction()) {
+                            handleLongPressSeek(action, isPressStart = false)
+                        } else if (action == KeyDownAction.ChangeCurrentChannelToNext ||
+                            action == KeyDownAction.ChangeCurrentChannelToPrev
+                        ) {
+                            dispatchControlAction(action)
+                        }
                     },
                     onSelect = parentSelectHandler,
                     onLongSelect = parentLongSelectHandler,
                     onContinuousLongSelect = parentContinuousLongSelectHandler,
-                    onSettings = { mainContentState.isQuickOpScreenVisible = true },
+                    onSettings = {
+                        mainContentState.prioritizeUiBriefly(260L)
+                        mainContentState.isQuickOpScreenVisible = true
+                    },
                     onLongLeft = {
                         dispatchControlAction(Configs.keyDownEventLongLeft)
                     },
@@ -682,16 +770,33 @@ fun MainContent(
                         dispatchControlAction(Configs.keyDownEventLongDown)
                     },
                     onLongPressStartDown = {
-                        handleLongPressSeek(Configs.keyDownEventLongDown, isPressStart = true)
+                        val action = Configs.keyDownEventLongDown
+                        if (action.isSeekAction()) {
+                            handleLongPressSeek(action, isPressStart = true)
+                        } else if (action == KeyDownAction.ChangeCurrentChannelToNext ||
+                            action == KeyDownAction.ChangeCurrentChannelToPrev
+                        ) {
+                            dispatchControlAction(action)
+                        }
                     },
                     onLongPressEndDown = {
                         val action = Configs.keyDownEventLongDown
-                        if (!action.isSeekAction()) {
+                        if (!action.isSeekAction() &&
+                            action != KeyDownAction.ChangeCurrentChannelToNext &&
+                            action != KeyDownAction.ChangeCurrentChannelToPrev
+                        ) {
                             dispatchControlAction(action)
                         }
                     },
                     onContinuousLongDown = {
-                        handleLongPressSeek(Configs.keyDownEventLongDown, isPressStart = false)
+                        val action = Configs.keyDownEventLongDown
+                        if (action.isSeekAction()) {
+                            handleLongPressSeek(action, isPressStart = false)
+                        } else if (action == KeyDownAction.ChangeCurrentChannelToNext ||
+                            action == KeyDownAction.ChangeCurrentChannelToPrev
+                        ) {
+                            dispatchControlAction(action)
+                        }
                     },
                     onNumber = { channelNumberSelectState.input(it) },
                     enableTouch = !isPortrait,
@@ -810,37 +915,18 @@ fun MainContent(
                     onLongSelect = { mainContentState.isQuickOpScreenVisible = true },
                 )
 
-                // 换台时黑屏：从发起换台到新画面就绪前盖住上一频道的残留画面
-                if (mainContentState.isChannelChangeBlackScreenVisible) {
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .background(Color.Black),
-                    )
-                }
-
-                // 左下角状态标志：时移与回放共用同一套样式，按时移/回放/直播三态取文字
-                val playbackBadgeResId = when {
-                    mainContentState.isInTimeShift -> R.string.ui_channel_info_time_shift
-                    mainContentState.currentPlaybackEpgProgramme?.isVirtual == false -> R.string.ui_channel_info_replay
-                    else -> null
-                }
-                if (Configs.uiShowReplayBadge && playbackBadgeResId != null) {
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(start = childPadding.start, bottom = childPadding.bottom)
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        OutlineText(
-                            text = stringResource(playbackBadgeResId),
-                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 24.sp),
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
-                            outlineColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
-                        )
-                    }
-                }
+                // 换台时黑屏与回放徽章各自隔离在独立作用域内，避免主内容在换台时整树重组
+                ChannelChangeBlackScreenOverlay(
+                    visibleProvider = { mainContentState.isChannelChangeBlackScreenVisible },
+                    modifier = Modifier.matchParentSize(),
+                )
+                PlaybackBadgeOverlay(
+                    isInTimeShiftProvider = { mainContentState.isInTimeShift },
+                    isReplayProvider = { mainContentState.currentPlaybackEpgProgramme?.isVirtual == false },
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = childPadding.start, bottom = childPadding.bottom),
+                )
 
                 if (isPortrait && !isFusionCalibrating) {
                     PortraitVideoOverlay(
@@ -948,6 +1034,7 @@ fun MainContent(
 
         Visibility({
             !isPortrait
+                && Configs.uiTimeShowMode != Configs.UiTimeShowMode.HIDDEN
                 && !mainContentState.isTempChannelScreenVisible
                     && !mainContentState.isChannelScreenVisible
                     && !mainContentState.isIptvSourceScreenVisible
@@ -972,9 +1059,11 @@ fun MainContent(
 
         ChannelNumberSelectScreen(hazeStateProvider = { hazeState },channelNumberProvider = { channelNumberSelectState.channelNumber })
 
-        Visibility({
-            !isPortrait
-                && mainContentState.isTempChannelScreenVisible
+        // 换台信息条直出挂载（无全屏 AnimatedVisibility 透明层），确保连续翻台零卡顿
+        ChannelTempHudOverlay(
+            visibleProvider = {
+                !isPortrait
+                    && mainContentState.isTempChannelScreenVisible
                     && Configs.iptvChannelChangeShowInfoPanel
                     && !mainContentState.isChannelScreenVisible
                     && !mainContentState.isIptvSourceScreenVisible
@@ -984,26 +1073,26 @@ fun MainContent(
                     && !mainContentState.isVideoPlayerControllerScreenVisible
                     && channelNumberSelectState.channelNumber.isEmpty()
                     && mainContentState.fusionCalibration == null
-        }) {
-            ChannelTempScreen(
-                hazeStateProvider = { hazeState },
-                channelProvider = { mainContentState.currentChannel },
-                channelLineIdxProvider = { mainContentState.currentChannelLineIdx },
-                recentEpgProgrammeProvider = {
-                    epgListProvider().recentProgramme(mainContentState.currentChannel, epgSourceFollowIptv)
-                },
-                isInTimeShiftProvider = { mainContentState.isInTimeShift },
-                currentPlaybackEpgProgrammeProvider = { mainContentState.currentPlaybackEpgProgramme },
-                playerMetadataProvider = { videoPlayerState.metadata },
-                realtimeBitrateProvider = { videoPlayerState.realtimeBitrate },
-                isFavoriteProvider = {
-                    Configs.iptvChannelFavoriteEnable &&
-                        favoriteChannelListProvider().any { it.name == mainContentState.currentChannel.name }
-                },
-                // 节目图只在换台信息条显示
-                showProgrammeImage = true,
-            )
-        }
+            },
+            hazeStateProvider = { hazeState },
+            channelProvider = { mainContentState.currentChannel },
+            channelLineIdxProvider = { mainContentState.currentChannelLineIdx },
+            recentEpgProgrammeProvider = {
+                mainContentState.recentEpgProgramme(mainContentState.currentChannel, epgSourceFollowIptv)
+            },
+            isInTimeShiftProvider = { mainContentState.isInTimeShift },
+            currentPlaybackEpgProgrammeProvider = { mainContentState.currentPlaybackEpgProgramme },
+            playerMetadataProvider = {
+                if (mainContentState.isZappingChannel) VideoPlayer.Metadata()
+                else videoPlayerState.metadata
+            },
+            realtimeBitrateProvider = { videoPlayerState.realtimeBitrate },
+            isFavoriteProvider = {
+                Configs.iptvChannelFavoriteEnable &&
+                    favoriteChannelListProvider().any { it.name == mainContentState.currentChannel.name }
+            },
+            isZappingProvider = { mainContentState.isZappingChannel },
+        )
 
         PopupContent(
             visibleProvider = { !isPortrait && mainContentState.isEpgScreenVisible },
@@ -1431,12 +1520,19 @@ fun MainContent(
                 epgListProvider = epgListProvider,
                 isInTimeShiftProvider = { mainContentState.isInTimeShift },
                 currentPlaybackEpgProgrammeProvider = { mainContentState.currentPlaybackEpgProgramme },
-                videoPlayerMetadataProvider = { videoPlayerState.metadata },
+                videoPlayerMetadataProvider = {
+                    if (mainContentState.isZappingChannel) VideoPlayer.Metadata()
+                    else videoPlayerState.metadata
+                },
                 videoPlayerRealtimeBitrateProvider = { videoPlayerState.realtimeBitrate },
                 videoPlayerIndicatorProvider = { mainContentState.currentChannelLine?.hybridType != ChannelLine.HybridType.WebView },
                 isFavoriteProvider = {
                     Configs.iptvChannelFavoriteEnable &&
                         favoriteChannelListProvider().any { it.name == mainContentState.currentChannel.name }
+                },
+                isZappingProvider = { mainContentState.isZappingChannel },
+                recentEpgProgrammeProvider = { ch ->
+                    mainContentState.recentEpgProgramme(ch, epgSourceFollowIptv)
                 },
                 onShowIptvSource ={
                     mainContentState.isQuickOpScreenVisible = false
@@ -1510,6 +1606,20 @@ fun MainContent(
                     toDashboardScreen()
                 },
                 onClearCache = onClearCacheCb,
+                onChannelUp = {
+                    when (Configs.keyDownEventUp) {
+                        KeyDownAction.ChangeCurrentChannelToPrev -> mainContentState.changeCurrentChannelToPrev()
+                        KeyDownAction.ChangeCurrentChannelToNext -> mainContentState.changeCurrentChannelToNext()
+                        else -> mainContentState.changeCurrentChannelToNext()
+                    }
+                },
+                onChannelDown = {
+                    when (Configs.keyDownEventDown) {
+                        KeyDownAction.ChangeCurrentChannelToPrev -> mainContentState.changeCurrentChannelToPrev()
+                        KeyDownAction.ChangeCurrentChannelToNext -> mainContentState.changeCurrentChannelToNext()
+                        else -> mainContentState.changeCurrentChannelToPrev()
+                    }
+                },
                 onClose = { mainContentState.isQuickOpScreenVisible = false },
             )
         }
@@ -1541,7 +1651,10 @@ fun MainContent(
                 showEpgProgrammeProgressProvider = { Configs.uiShowEpgProgrammeProgress },
                 isInTimeShiftProvider = { mainContentState.isInTimeShift },
                 currentPlaybackEpgProgrammeProvider = { mainContentState.currentPlaybackEpgProgramme },
-                videoPlayerMetadataProvider = { videoPlayerState.metadata },
+                videoPlayerMetadataProvider = {
+                    if (mainContentState.isZappingChannel) VideoPlayer.Metadata()
+                    else videoPlayerState.metadata
+                },
                 videoPlayerRealtimeBitrateProvider = { videoPlayerState.realtimeBitrate },
                 channelFavoriteEnabledProvider = { Configs.iptvChannelFavoriteEnable },
                 channelFavoriteListVisibleProvider = { Configs.iptvChannelFavoriteListVisible },
@@ -1599,7 +1712,10 @@ fun MainContent(
                     mainContentState.isChannelScreenVisible = false
                     mainContentState.changeCurrentChannel(channel, null, null) // null 表示回到直播
                 },
-                videoPlayerMetadataProvider = { videoPlayerState.metadata },
+                videoPlayerMetadataProvider = {
+                    if (mainContentState.isZappingChannel) VideoPlayer.Metadata()
+                    else videoPlayerState.metadata
+                },
                 videoPlayerRealtimeBitrateProvider = { videoPlayerState.realtimeBitrate },
                 channelFavoriteEnabledProvider = { Configs.iptvChannelFavoriteEnable },
                 channelFavoriteListVisibleProvider = { Configs.iptvChannelFavoriteListVisible },
@@ -1931,5 +2047,81 @@ private fun getKeyDownEvent(
         -> Unit
 
         KeyDownAction.NoAction -> {}
+    }
+}
+
+@Composable
+private fun ChannelChangeBlackScreenOverlay(
+    visibleProvider: () -> Boolean,
+    modifier: Modifier = Modifier,
+) {
+    if (visibleProvider()) {
+        Box(
+            modifier = modifier.background(Color.Black),
+        )
+    }
+}
+
+@Composable
+private fun PlaybackBadgeOverlay(
+    isInTimeShiftProvider: () -> Boolean,
+    isReplayProvider: () -> Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val playbackBadgeResId = when {
+        isInTimeShiftProvider() -> R.string.ui_channel_info_time_shift
+        isReplayProvider() -> R.string.ui_channel_info_replay
+        else -> null
+    }
+    if (Configs.uiShowReplayBadge && playbackBadgeResId != null) {
+        Row(
+            modifier = modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlineText(
+                text = stringResource(playbackBadgeResId),
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 24.sp),
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                outlineColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChannelTempHudOverlay(
+    visibleProvider: () -> Boolean,
+    hazeStateProvider: () -> HazeState,
+    channelProvider: () -> Channel,
+    channelLineIdxProvider: () -> Int,
+    recentEpgProgrammeProvider: () -> EpgProgrammeRecent?,
+    isInTimeShiftProvider: () -> Boolean,
+    currentPlaybackEpgProgrammeProvider: () -> EpgProgramme?,
+    playerMetadataProvider: () -> VideoPlayer.Metadata,
+    realtimeBitrateProvider: () -> Int?,
+    isFavoriteProvider: () -> Boolean,
+    isZappingProvider: () -> Boolean,
+    modifier: Modifier = Modifier,
+) {
+    if (!visibleProvider()) return
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(bottom = 28.dp),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        ChannelTempScreen(
+            hazeStateProvider = hazeStateProvider,
+            channelProvider = channelProvider,
+            channelLineIdxProvider = channelLineIdxProvider,
+            recentEpgProgrammeProvider = recentEpgProgrammeProvider,
+            isInTimeShiftProvider = isInTimeShiftProvider,
+            currentPlaybackEpgProgrammeProvider = currentPlaybackEpgProgrammeProvider,
+            playerMetadataProvider = playerMetadataProvider,
+            realtimeBitrateProvider = realtimeBitrateProvider,
+            isFavoriteProvider = isFavoriteProvider,
+            isZappingProvider = isZappingProvider,
+            showProgrammeImage = true,
+        )
     }
 }

@@ -97,8 +97,9 @@ class MainActivity : AppCompatActivity() {
         SharJeckOpenUtils.registerLiveTvApp(this)
         sharJeckOpenReceiver = SharJeckOpenUtils.registerLiveTvReciver(this)
         sharJeckOpenService = Intent(this, SharJeckOpenService::class.java)
-        sharJeckOpenService?.let{
-            startService(it)
+        sharJeckOpenService?.let {
+            runCatching { startService(it) }
+                .onFailure { ex -> log.w("跳过后台启动 SharJeckOpenService: ${ex.message}") }
         }
 
         // Window 配置只在 Activity 创建时执行一次：放在 setContent lambda 内会随根 Composable 重组反复触发 IPC。
@@ -186,7 +187,7 @@ class MainActivity : AppCompatActivity() {
                 startupScreen = Screens.resolveStartupScreen(
                     SP.getString(
                         Configs.KEY.APP_STARTUP_SCREEN.name,
-                        Screens.Dashboard.name,
+                        Screens.Live.name,
                     )
                 ).name,
                 hasDeepLink = intent.data != null,
@@ -340,7 +341,7 @@ class MainActivity : AppCompatActivity() {
         val startupScreen = Screens.resolveStartupScreen(
             SP.getString(
                 Configs.KEY.APP_STARTUP_SCREEN.name,
-                Screens.Dashboard.name,
+                Screens.Live.name,
             )
         ).name
         // 同步 SpState 缓存，避免 Compose UI 与 SP 不一致
@@ -382,8 +383,8 @@ class MainActivity : AppCompatActivity() {
         } else {
             CastReceiver.stop(applicationContext)
         }
-        sharJeckOpenService?.let{
-            startService(it)
+        sharJeckOpenService?.let {
+            runCatching { startService(it) }
         }
         MainViewModel.instance?.checkEpgRollover()
         // 被系统回收后重建时，onCreate 里推迟的启动判断在这里做：框架已在此之前投递完 pending new intents

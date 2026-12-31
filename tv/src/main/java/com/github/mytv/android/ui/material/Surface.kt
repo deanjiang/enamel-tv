@@ -167,6 +167,8 @@ fun Surface(
     val effectiveFocusedContentColor = if (focusedContentColor == contentColorFor(focusedColor)) dynamicCinema.focus.content else focusedContentColor
     // 方案 A 的 borderStroke 为 null：聚焦只换颜色，不画描边
     val effectiveFocusedBorder = focusedBorder ?: dynamicCinema.focus.borderStroke
+    val effectiveFocusedShadowElevation =
+        if (focusedShadowElevation == shadowElevation && isFocusable) 8.dp else focusedShadowElevation
     val effectivePressedScale = if (pressedScale == 1f) dynamicCinema.focus.pressedScale else pressedScale
 
     val interactive = isFocusable || interactionSource != null
@@ -184,7 +186,7 @@ fun Surface(
         else updateTransition(targetState = buttonState, label = "SurfaceFocusTransition")
     val targetColor = when(buttonState) { 2 -> pressedColor; 1 -> effectiveFocusedColor; else -> color }
     val targetContentColor = when(buttonState) { 2 -> pressedContentColor; 1 -> effectiveFocusedContentColor; else -> contentColor }
-    val targetShadowElevation = when(buttonState) { 2 -> pressedShadowElevation; 1 -> focusedShadowElevation; else -> shadowElevation }
+    val targetShadowElevation = when(buttonState) { 2 -> pressedShadowElevation; 1 -> effectiveFocusedShadowElevation; else -> shadowElevation }
     val animatedColor = when {
         lowPerf -> targetColor
         transition == null -> animateColorAsState(targetColor, colorSpec, label = "bgColor").value
@@ -203,7 +205,7 @@ fun Surface(
         lowPerf -> targetShadowElevation
         transition == null -> animateDpAsState(targetShadowElevation, dpSpec, label = "shadow").value
         else -> transition.animateDp(transitionSpec = { dpSpec }, label = "shadow") {
-            when(it) { 2 -> pressedShadowElevation; 1 -> focusedShadowElevation; else -> shadowElevation }
+            when(it) { 2 -> pressedShadowElevation; 1 -> effectiveFocusedShadowElevation; else -> shadowElevation }
         }.value
     }
     val targetShape = when(buttonState) {

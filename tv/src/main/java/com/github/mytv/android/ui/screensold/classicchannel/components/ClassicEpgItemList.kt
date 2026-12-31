@@ -87,7 +87,7 @@ fun ClassicEpgItemList(
         }
 
         EpgProgrammeItemList(
-            modifier = programmeListModifier,
+            modifier = programmeListModifier.weight(1f),
             epgProgrammeListProvider = {
                 EpgProgrammeList(programDayGroup.getOrElse(currentDay) { listOf(EpgProgramme.EMPTY) })
             },
