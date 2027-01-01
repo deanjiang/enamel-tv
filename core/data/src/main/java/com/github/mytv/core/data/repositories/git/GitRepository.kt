@@ -20,6 +20,10 @@ class GitRepository : Loggable("GitRepository") {
             val parser = GitReleaseParser.instances.first { it.isSupport(url) }
             return url.request { body -> parser.parse(body.string(), assetTag) }!!
         } catch (ex: Exception) {
+            if (ex.message?.contains("404") == true) {
+                log.i("仓库尚未发布 Release，视为已是最新版本")
+                return GitRelease(version = "0.0.0")
+            }
             log.e("获取最新发行版失败", ex)
             throw Exception("获取最新发行版失败，请检查网络连接", ex)
         }

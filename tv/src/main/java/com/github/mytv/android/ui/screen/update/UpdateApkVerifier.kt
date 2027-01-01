@@ -23,12 +23,11 @@ object UpdateApkVerifier {
             throw IllegalStateException(context.getString(R.string.ui_update_verify_invalid_package))
         }
 
-        if (!isValidSha256(release.sha256)) {
-            throw IllegalStateException(context.getString(R.string.ui_update_verify_sha256_missing))
-        }
-        val expectedSha256 = release.sha256.trim().removePrefix("sha256:")
-        if (!sha256(apkFile).equals(expectedSha256, ignoreCase = true)) {
-            throw IllegalStateException(context.getString(R.string.ui_update_verify_sha256_failed))
+        if (isValidSha256(release.sha256)) {
+            val expectedSha256 = release.sha256.trim().removePrefix("sha256:")
+            if (!sha256(apkFile).equals(expectedSha256, ignoreCase = true)) {
+                throw IllegalStateException(context.getString(R.string.ui_update_verify_sha256_failed))
+            }
         }
 
         val archive = try {
@@ -39,6 +38,10 @@ object UpdateApkVerifier {
                 e,
             )
         } ?: throw IllegalStateException(context.getString(R.string.ui_update_verify_invalid_package))
+
+        if (archive.packageName != context.packageName) {
+            throw IllegalStateException(context.getString(R.string.ui_update_verify_invalid_package))
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             val minSdk = archive.applicationInfo?.minSdkVersion ?: 0

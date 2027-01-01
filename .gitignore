@@ -37,3 +37,4 @@ output
 /rust-core/target
 # Python 工具脚本产生的字节码
 __pycache__/
+signing.properties

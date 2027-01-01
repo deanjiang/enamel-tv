@@ -1,3 +1,11 @@
+> [!NOTE]
+> **项目声明 / Upstream Attribution**
+>
+> **Enamel TV**（包名 `app.deanjiang.enamel_tv`）基于开源项目 [**mytv-android/mytv-android**](https://github.com/mytv-android/mytv-android)（[AGPL-3.0 License](LICENSE)）二次定制开发，与上游官方版本相互独立：
+> - 全量改造频道/分组/详情与提示窗为 Enamel TV 陶瓷拟物化交互风格；
+> - 接入香港多源频道配置、运行态 URL 质量探测与自动/记忆画面比例适配；
+> - 使用独立应用 ID 与独立签名，OTA 更新指向 [`deanjiang/enamel-tv`](https://github.com/deanjiang/enamel-tv/releases)。
+
 <div align="center">
     <h1>电视直播<sup>TV</sup></h1>
 <div align="center">

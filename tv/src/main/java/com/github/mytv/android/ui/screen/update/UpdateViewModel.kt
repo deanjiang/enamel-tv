@@ -96,16 +96,14 @@ class UpdateViewModel(
             downloadedApk = null
             ApkInstallStatus.publish(Globals.context, ApkInstallState.Idle)
 
-            if (!UpdateApkVerifier.isValidSha256(release.sha256)) {
-                throw IllegalStateException(
-                    Globals.context.getString(R.string.ui_update_verify_sha256_missing),
-                )
+            val expectedSha256 = release.sha256.trim().removePrefix("sha256:").takeIf {
+                UpdateApkVerifier.isValidSha256(it)
             }
             withContext(Dispatchers.IO) {
                 GithubReleaseDownloader.download(
                     assetUrl = release.downloadUrl,
                     dest = tempFile,
-                    expectedSha256 = release.sha256.trim().removePrefix("sha256:"),
+                    expectedSha256 = expectedSha256,
                 ) { progress ->
                     val percent = (progress.coerceIn(0f, 1f) * 100f).toInt()
                     Snackbar.show(

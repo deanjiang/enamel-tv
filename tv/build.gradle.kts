@@ -47,12 +47,13 @@ android {
     }
     
     defaultConfig {
-        applicationId = "com.github.mytv.android"
+        applicationId = "app.deanjiang.enamel_tv"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = "${System.getenv("VERSION_CODE") ?: 1}".toInt()
-        versionName = "3.0.0.${System.getenv("VERSION_CODE")}"//.${System.getenv("COMMIT_HASH")}"
+        val resolvedVersionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 314
+        versionCode = resolvedVersionCode
+        versionName = "3.0.0.$resolvedVersionCode"
         vectorDrawables {
             useSupportLibrary = true
         }
