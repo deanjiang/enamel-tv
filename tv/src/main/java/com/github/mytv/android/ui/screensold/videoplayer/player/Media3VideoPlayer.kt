@@ -1330,7 +1330,15 @@ class Media3VideoPlayer(
 
     private val playerListener = object : Player.Listener {
         override fun onVideoSizeChanged(videoSize: VideoSize) {
-            triggerResolution(videoSize.width, videoSize.height)
+            val swap = videoSize.unappliedRotationDegrees % 180 != 0
+            val w = if (swap) videoSize.height else videoSize.width
+            val h = if (swap) videoSize.width else videoSize.height
+            val sar = if (swap && videoSize.pixelWidthHeightRatio > 0f) {
+                1f / videoSize.pixelWidthHeightRatio
+            } else {
+                videoSize.pixelWidthHeightRatio
+            }
+            triggerResolution(w, h, sar)
         }
 
         override fun onPlayerError(ex: androidx.media3.common.PlaybackException) {

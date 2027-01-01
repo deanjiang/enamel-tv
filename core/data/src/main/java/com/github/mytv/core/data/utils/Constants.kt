@@ -25,15 +25,34 @@ object Constants {
     const val GROUP_TELEGRAM = "https://t.me/mytv_android_channel"
 
     /**
+     * 内置区域频道源定义（每个区域对应各自实测优化的内置 M3U，与 iptv-sources/regions/<id>/ 一一对应）
+     */
+    data class BuiltInRegion(
+        val id: String,
+        val name: String,
+        val subtitle: String,
+        val assetUrl: String,
+    )
+
+    val BUILT_IN_REGIONS: List<BuiltInRegion> = listOf(
+        BuiltInRegion(
+            id = "hk",
+            name = "香港",
+            subtitle = "香港网络出口 · 83 个频道 / 152 条线路",
+            assetUrl = "asset://hk_iptv.m3u",
+        ),
+    )
+
+    /**
      * 订阅源
      */
     val IPTV_SOURCE_LIST = IptvSourceList(
-        listOf(
+        BUILT_IN_REGIONS.map { region ->
             IptvSource(
-                name = "香港精选电视源",
-                url = "asset://hk_iptv.m3u",
+                name = "${region.name}精选电视源",
+                url = region.assetUrl,
             )
-        )
+        }
     )
     /*  历史列表大小 */
     const val MAX_CHANNEL_HISTORY_SIZE = 15

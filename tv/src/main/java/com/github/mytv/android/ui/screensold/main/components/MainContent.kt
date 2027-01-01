@@ -263,7 +263,12 @@ fun MainContent(
                         }
                     }
                     if (pausedDisplayMode != Configs.videoPlayerDisplayMode) {
-                        mainContentState.videoPlayerState.displayMode = Configs.videoPlayerDisplayMode
+                        val saved = Configs.getChannelDisplayMode(
+                            mainContentState.currentChannel.name,
+                            mainContentState.currentChannelLine?.playableUrl,
+                        )
+                        mainContentState.videoPlayerState.preferredDisplayMode = saved
+                        mainContentState.videoPlayerState.displayMode = saved ?: Configs.videoPlayerDisplayMode
                     }
                 }
 
@@ -498,14 +503,29 @@ fun MainContent(
     val playerSwipeState = rememberPlayerSwipeState { action ->
         getKeyDownEvent(action, settingsViewModel, mainContentState, isLoading)
     }
-    // 遥控按键派发入口：亮度/音量借滑动状态的步进（同一份窗口音量与提示），其余交给 getKeyDownEvent
+    // 遥控按键派发入口：存在任意前景浮层（菜单/选台/节目单/线路等）时，底层全屏播放区绝不抢占方向键或确认键。
     val dispatchControlAction: (KeyDownAction) -> Unit = { action ->
-        when (action) {
-            KeyDownAction.BrightnessUp, KeyDownAction.BrightnessDown,
-            KeyDownAction.VolumeUp, KeyDownAction.VolumeDown,
-            -> playerSwipeState.step(action)
+        val overlayActive = mainContentState.isChannelScreenVisible ||
+            mainContentState.isQuickOpScreenVisible ||
+            mainContentState.isEpgScreenVisible ||
+            mainContentState.isIptvSourceScreenVisible ||
+            mainContentState.isChannelLineScreenVisible ||
+            mainContentState.isVideoPlayerControllerScreenVisible ||
+            mainContentState.isVideoPlayerDisplayModeScreenVisible ||
+            mainContentState.isVideoPlayerCoreScreenVisible ||
+            mainContentState.isVideoTracksScreenVisible ||
+            mainContentState.isAudioTracksScreenVisible ||
+            mainContentState.isSubtitleTracksScreenVisible ||
+            mainContentState.isCastScreenVisible ||
+            mainContentState.isPlaybackEndedOptionScreenVisible
+        if (!overlayActive) {
+            when (action) {
+                KeyDownAction.BrightnessUp, KeyDownAction.BrightnessDown,
+                KeyDownAction.VolumeUp, KeyDownAction.VolumeDown,
+                -> playerSwipeState.step(action)
 
-            else -> getKeyDownEvent(action, settingsViewModel, mainContentState, isLoading)
+                else -> getKeyDownEvent(action, settingsViewModel, mainContentState, isLoading)
+            }
         }
     }
     val hazeState = rememberHazeState()
@@ -1341,11 +1361,26 @@ fun MainContent(
         ) {
             VideoPlayerDisplayModeScreen(
                 currentDisplayModeProvider = { videoPlayerState.displayMode },
-                onDisplayModeChanged = { videoPlayerState.displayMode = it },
+                onDisplayModeChanged = { mode ->
+                    videoPlayerState.preferredDisplayMode = mode
+                    videoPlayerState.displayMode = mode
+                    Configs.saveChannelDisplayMode(
+                        channelName = mainContentState.currentChannel.name,
+                        playableUrl = mainContentState.currentChannelLine?.playableUrl,
+                        mode = mode,
+                    )
+                    Snackbar.show("已记住当前频道比例：${mode.label}")
+                },
                 onApplyToGlobal = {
                     mainContentState.isVideoPlayerDisplayModeScreenVisible = false
-                    Configs.videoPlayerDisplayMode = videoPlayerState.displayMode
-                    Snackbar.show("已应用到全局")
+                    val mode = videoPlayerState.displayMode
+                    videoPlayerState.preferredDisplayMode = null
+                    Configs.videoPlayerDisplayMode = mode
+                    Configs.clearChannelDisplayMode(
+                        channelName = mainContentState.currentChannel.name,
+                        playableUrl = mainContentState.currentChannelLine?.playableUrl,
+                    )
+                    Snackbar.show("已应用到全局：${mode.label}")
                 },
                 hazeState = hazeState,
                 onClose = { mainContentState.isVideoPlayerDisplayModeScreenVisible = false },
@@ -1527,6 +1562,7 @@ fun MainContent(
                     else videoPlayerState.metadata
                 },
                 videoPlayerRealtimeBitrateProvider = { videoPlayerState.realtimeBitrate },
+                videoPlayerDisplayModeProvider = { videoPlayerState.displayMode },
                 videoPlayerIndicatorProvider = { mainContentState.currentChannelLine?.hybridType != ChannelLine.HybridType.WebView },
                 isFavoriteProvider = {
                     Configs.iptvChannelFavoriteEnable &&

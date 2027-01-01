@@ -183,6 +183,63 @@ fun Modifier.neuFocusPill(
     }
 }
 
+/**
+ * 极含蓄的微凸陶瓷分组托盘：仅做轻微隆起以区分功能分组，
+ * 避免与代表「当前生效/选中」的浅凹槽语义混淆，且绝不抢夺焦点悬浮按钮的立体层次。
+ */
+fun Modifier.neuSubtleRaised(
+    corner: Dp = 14.dp,
+): Modifier = drawWithCache {
+    val w = size.width.roundToInt()
+    val h = size.height.roundToInt()
+    val r = corner.toPx()
+    val pad = 7.dp.roundToPx()
+    val bmp = if (w > 0 && h > 0) bakeNeuSubtleRaised(w, h, r, pad, density) else null
+    onDrawBehind {
+        if (bmp != null) {
+            drawImage(
+                bmp,
+                dstOffset = IntOffset(-pad, -pad),
+                dstSize = IntSize(bmp.width, bmp.height),
+            )
+        }
+    }
+}
+
+/**
+ * 陶瓷列表行三态绘制：
+ * - 普通态：透明平铺于陶瓷底面
+ * - 生效/选中态（isActive && !isFocused）：浅凹槽（neuInset），无需额外对勾即可直观辨识
+ * - 焦点态（isFocused）：纯白瓷悬浮凸起胶囊（neuRaised focused）
+ */
+fun Modifier.neuCeramicRow(
+    corner: Dp = 12.dp,
+    isFocused: () -> Boolean,
+    isActive: () -> Boolean,
+): Modifier = drawWithCache {
+    val w = size.width.roundToInt()
+    val h = size.height.roundToInt()
+    val r = corner.toPx()
+    val pad = 11.dp.roundToPx()
+    val insetBmp = if (w > 0 && h > 0) bakeNeuInset(w, h, r, deep = false, density = density) else null
+    val focusBmp = if (w > 0 && h > 0) bakeNeuRaised(w, h, r, circle = false, focused = true, pad = pad, density = density) else null
+    onDrawBehind {
+        if (isFocused()) {
+            if (focusBmp != null) {
+                drawImage(
+                    focusBmp,
+                    dstOffset = IntOffset(-pad, -pad),
+                    dstSize = IntSize(focusBmp.width, focusBmp.height),
+                )
+            }
+        } else if (isActive()) {
+            if (insetBmp != null) {
+                drawImage(insetBmp, dstSize = IntSize(w, h))
+            }
+        }
+    }
+}
+
 fun Modifier.neuInsetToRaised(
     corner: Dp = 14.dp,
     focusProgress: () -> Float,
@@ -326,15 +383,26 @@ private fun bakeNeuPanel(
     )
     canvas.restore()
 
+    val isWidePanel = w > h * 1.4f
     canvas.drawPath(
         path,
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(
-                panelRect.left, panelRect.top, panelRect.right, panelRect.bottom,
-                intArrayOf(NeuPalette.SurfaceTop.toArgb(), NeuPalette.Surface.toArgb(), NeuPalette.SurfaceBottom.toArgb()),
-                floatArrayOf(0f, 0.52f, 1f),
-                Shader.TileMode.CLAMP,
-            )
+            shader = if (isWidePanel) {
+                // 宽幅横向面板采用纯纵向瓷白渐变，确保左右水平亮度完全一致，避免左侧托盘显得偏暗
+                LinearGradient(
+                    panelRect.left, panelRect.top, panelRect.left, panelRect.bottom,
+                    intArrayOf(Color(0xFFF4F7FC).toArgb(), NeuPalette.Surface.toArgb(), Color(0xFFE6ECF4).toArgb()),
+                    floatArrayOf(0f, 0.50f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+            } else {
+                LinearGradient(
+                    panelRect.left, panelRect.top, panelRect.right, panelRect.bottom,
+                    intArrayOf(NeuPalette.SurfaceTop.toArgb(), NeuPalette.Surface.toArgb(), NeuPalette.SurfaceBottom.toArgb()),
+                    floatArrayOf(0f, 0.52f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+            }
         },
     )
 
@@ -351,16 +419,29 @@ private fun bakeNeuPanel(
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = stroke
-            shader = LinearGradient(
-                rimRect.left, rimRect.top, rimRect.right, rimRect.bottom,
-                intArrayOf(
-                    Color.White.copy(alpha = 0.95f).toArgb(),
-                    Color.White.copy(alpha = 0.35f).toArgb(),
-                    NeuPalette.WellShadow.copy(alpha = 0.38f).toArgb(),
-                ),
-                floatArrayOf(0f, 0.45f, 1f),
-                Shader.TileMode.CLAMP,
-            )
+            shader = if (isWidePanel) {
+                LinearGradient(
+                    rimRect.left, rimRect.top, rimRect.left, rimRect.bottom,
+                    intArrayOf(
+                        Color.White.copy(alpha = 0.95f).toArgb(),
+                        Color.White.copy(alpha = 0.42f).toArgb(),
+                        NeuPalette.WellShadow.copy(alpha = 0.34f).toArgb(),
+                    ),
+                    floatArrayOf(0f, 0.45f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+            } else {
+                LinearGradient(
+                    rimRect.left, rimRect.top, rimRect.right, rimRect.bottom,
+                    intArrayOf(
+                        Color.White.copy(alpha = 0.95f).toArgb(),
+                        Color.White.copy(alpha = 0.35f).toArgb(),
+                        NeuPalette.WellShadow.copy(alpha = 0.38f).toArgb(),
+                    ),
+                    floatArrayOf(0f, 0.45f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+            }
         },
     )
 
@@ -563,6 +644,87 @@ private fun bakeNeuRaised(
                     Color.White.copy(alpha = 0.98f).toArgb(),
                     Color.White.copy(alpha = 0.40f).toArgb(),
                     NeuPalette.WellShadow.copy(alpha = if (focused) 0.42f else 0.30f).toArgb(),
+                ),
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        },
+    )
+
+    bitmap.frozenDisplay().asImageBitmap()
+}
+
+private fun bakeNeuSubtleRaised(
+    w: Int,
+    h: Int,
+    radius: Float,
+    pad: Int,
+    density: Float,
+): ImageBitmap = baked(listOf("neu-subtle-raised", w, h, radius.roundToInt(), pad)) {
+    val totalW = w + pad * 2
+    val totalH = h + pad * 2
+    val bitmap = createBitmap(totalW, totalH)
+    val canvas = Canvas(bitmap)
+    val rect = Rect(pad.toFloat(), pad.toFloat(), (pad + w).toFloat(), (pad + h).toFloat())
+    val path = smoothRectPath(rect, radius).asAndroidPath()
+
+    // 极轻柔的左上受光高光
+    canvas.save()
+    canvas.translate(-1.0f * density, -1.0f * density)
+    canvas.drawPath(
+        path,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.White.copy(alpha = 0.72f).toArgb()
+            maskFilter = BlurMaskFilter((2.4f * density).coerceAtLeast(1f), BlurMaskFilter.Blur.NORMAL)
+        },
+    )
+    canvas.restore()
+
+    // 极含蓄的右下浅投影（远弱于焦点悬浮态）
+    canvas.save()
+    canvas.translate(1.4f * density, 1.8f * density)
+    canvas.drawPath(
+        path,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = NeuPalette.OuterShadow.copy(alpha = 0.36f).toArgb()
+            maskFilter = BlurMaskFilter((3.2f * density).coerceAtLeast(1f), BlurMaskFilter.Blur.NORMAL)
+        },
+    )
+    canvas.restore()
+
+    // 贴近面板底色且略微提亮的纵向细腻瓷白渐变，保证所有横向排列的分组托盘明暗完全一致
+    canvas.drawPath(
+        path,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                rect.left, rect.top, rect.left, rect.bottom,
+                intArrayOf(Color(0xFFF6F9FD).toArgb(), Color(0xFFEDF2F9).toArgb()),
+                null,
+                Shader.TileMode.CLAMP,
+            )
+        },
+    )
+
+    // 极细微的陶瓷边缘反光轮廓
+    val stroke = 0.9f * density
+    val rimRect = Rect(
+        rect.left + stroke / 2f,
+        rect.top + stroke / 2f,
+        rect.right - stroke / 2f,
+        rect.bottom - stroke / 2f,
+    )
+    val rimPath = smoothRectPath(rimRect, (radius - stroke / 2f).coerceAtLeast(0f)).asAndroidPath()
+    canvas.drawPath(
+        rimPath,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = stroke
+            shader = LinearGradient(
+                rimRect.left, rimRect.top, rimRect.left, rimRect.bottom,
+                intArrayOf(
+                    Color.White.copy(alpha = 0.90f).toArgb(),
+                    Color.White.copy(alpha = 0.30f).toArgb(),
+                    NeuPalette.WellShadow.copy(alpha = 0.22f).toArgb(),
                 ),
                 floatArrayOf(0f, 0.5f, 1f),
                 Shader.TileMode.CLAMP,

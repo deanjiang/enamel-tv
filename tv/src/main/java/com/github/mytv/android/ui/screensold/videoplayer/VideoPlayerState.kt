@@ -54,6 +54,9 @@ class VideoPlayerState(
     /** 显示模式 */
     var displayMode by mutableStateOf(defaultDisplayModeProvider())
 
+    /** 当前频道/线路已记忆或分组指定的显示模式；非空时 onReady 优先采用，避免被全局默认值冲掉 */
+    var preferredDisplayMode: VideoPlayerDisplayMode? = null
+
     /** 视频宽高比 */
     var aspectRatio by mutableFloatStateOf(16f / 9f)
 
@@ -582,11 +585,17 @@ class VideoPlayerState(
 
     fun initialize() {
         instance.initialize()
-        instance.onResolution { width, height ->
+        instance.onResolution { width, height, pixelWidthHeightRatio ->
             if (width > 0 && height > 0) {
+                val sar = if (pixelWidthHeightRatio.isFinite() && pixelWidthHeightRatio > 0f) {
+                    pixelWidthHeightRatio
+                } else {
+                    1f
+                }
                 videoWidth = width
                 videoHeight = height
-                aspectRatio = width.toFloat() / height
+                // 按真实显示宽高比 DAR = width * SAR / height 计算，兼容非方形像素（如 1440×1080 SAR 4:3、720×576 SAR 64:45）
+                aspectRatio = ((width.toFloat() * sar) / height.toFloat()).coerceIn(0.4f, 4.0f)
                 cachedEnhancementView?.setVideoSize(width, height)
             }
         }
@@ -620,7 +629,7 @@ class VideoPlayerState(
             onReadyListeners.forEach { it.invoke() }
             clearError()
             componentNotReady = null
-            displayMode = defaultDisplayModeProvider()
+            displayMode = preferredDisplayMode ?: defaultDisplayModeProvider()
         }
         instance.onBuffering {
             if (it) clearError()

@@ -440,6 +440,9 @@ object Configs {
         /** 播放器 显示模式 */
         VIDEO_PLAYER_DISPLAY_MODE,
 
+        /** 播放器 单频道/单线路显示模式记忆（JSON Map<key, displayModeValue>） */
+        VIDEO_PLAYER_CHANNEL_DISPLAY_MODE_MAP,
+
         /** 播放器 强制音频软解 */
         VIDEO_PLAYER_FORCE_SOFT_DECODE,
 
@@ -1427,13 +1430,64 @@ object Configs {
     /** 播放器 停滞重试超时（0=关闭）：播放位置连续不变达到该时长时触发同线路重试 */
     var videoPlayerStallRetryTimeout by SpState.long(KEY.VIDEO_PLAYER_STALL_RETRY_TIMEOUT.name, Constants.VIDEO_PLAYER_STALL_RETRY_TIMEOUT)
 
-    /** 播放器 显示模式 */
+    /** 播放器 显示模式（默认按视频流真实显示比例 DAR 自动适配） */
     var videoPlayerDisplayMode by SpState.enumInt(
         KEY.VIDEO_PLAYER_DISPLAY_MODE.name,
-        VideoPlayerDisplayMode.SIXTEEN_NINE,
+        VideoPlayerDisplayMode.ORIGINAL,
         { it.value },
         { VideoPlayerDisplayMode.fromValue(it) }
     )
+
+    /** 单频道/单线路画面比例记忆表（key -> VideoPlayerDisplayMode.value） */
+    var videoPlayerChannelDisplayModeMap: Map<String, Int>
+        get() = runCatching {
+            val raw = SP.getString(KEY.VIDEO_PLAYER_CHANNEL_DISPLAY_MODE_MAP.name, "")
+            if (raw.isBlank()) emptyMap() else Globals.json.decodeFromString<Map<String, Int>>(raw)
+        }.getOrDefault(emptyMap())
+        set(value) {
+            SP.putString(
+                KEY.VIDEO_PLAYER_CHANNEL_DISPLAY_MODE_MAP.name,
+                Globals.json.encodeToString(value),
+            )
+        }
+
+    /** 规范化单频道/单线路画面比例记忆键：优先按剥离临时查询参数后的线路 URL 记忆，缺失时回退频道名 */
+    private fun channelDisplayModeKey(channelName: String?, playableUrl: String?): String? {
+        val cleanUrl = playableUrl?.trim()?.takeIf { it.isNotBlank() }?.let { url ->
+            val withoutQuery = url.substringBefore('?').substringBefore('#')
+            if (withoutQuery.length >= 12) withoutQuery else url
+        }
+        if (!cleanUrl.isNullOrBlank()) return "url:$cleanUrl"
+        val cleanName = channelName?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        return "ch:$cleanName"
+    }
+
+    fun getChannelDisplayMode(channelName: String?, playableUrl: String?): VideoPlayerDisplayMode? {
+        val map = videoPlayerChannelDisplayModeMap
+        if (map.isEmpty()) return null
+        val key = channelDisplayModeKey(channelName, playableUrl) ?: return null
+        val value = map[key]
+            ?: channelName?.trim()?.takeIf { it.isNotBlank() }?.let { map["ch:$it"] }
+            ?: return null
+        return VideoPlayerDisplayMode.fromValue(value)
+    }
+
+    fun saveChannelDisplayMode(channelName: String?, playableUrl: String?, mode: VideoPlayerDisplayMode) {
+        val key = channelDisplayModeKey(channelName, playableUrl) ?: return
+        val updated = videoPlayerChannelDisplayModeMap.toMutableMap()
+        updated[key] = mode.value
+        videoPlayerChannelDisplayModeMap = updated
+    }
+
+    fun clearChannelDisplayMode(channelName: String?, playableUrl: String?) {
+        val map = videoPlayerChannelDisplayModeMap
+        if (map.isEmpty()) return
+        val updated = map.toMutableMap()
+        var changed = false
+        channelDisplayModeKey(channelName, playableUrl)?.let { if (updated.remove(it) != null) changed = true }
+        channelName?.trim()?.takeIf { it.isNotBlank() }?.let { if (updated.remove("ch:$it") != null) changed = true }
+        if (changed) videoPlayerChannelDisplayModeMap = updated
+    }
 
     /** 播放器 强制音频软解 */
     var videoPlayerForceSoftDecode by SpState.boolean(KEY.VIDEO_PLAYER_FORCE_SOFT_DECODE.name, false)

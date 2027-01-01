@@ -1894,9 +1894,21 @@ class MainContentState(
                 Configs.videoPlayerCore = core
             }
         }
-        // 分组级参数 SC：显示模式，仅覆盖全局设置
-        groupConfig["SC"]?.trim()?.toIntOrNull()?.let {
-            Configs.videoPlayerDisplayMode = VideoPlayerDisplayMode.fromValue(it)
+        // 显示模式优先级：用户为当前频道/线路记忆的比例 > 分组级参数 SC > 全局默认（默认「原始」自动按 DAR 适配）
+        val baseDisplayMode = groupConfig["SC"]?.trim()?.toIntOrNull()
+            ?.let { VideoPlayerDisplayMode.fromValue(it) }
+            ?: Configs.videoPlayerDisplayMode
+        val savedDisplayMode = Configs.getChannelDisplayMode(_currentChannel.name, url)
+        val effectiveDisplayMode = savedDisplayMode ?: baseDisplayMode
+        videoPlayerState.preferredDisplayMode = savedDisplayMode ?: groupConfig["SC"]?.trim()?.toIntOrNull()?.let {
+            VideoPlayerDisplayMode.fromValue(it)
+        }
+        if (videoPlayerState.displayMode != effectiveDisplayMode) {
+            log.i(
+                "应用画面比例: ${videoPlayerState.displayMode.label} -> ${effectiveDisplayMode.label}" +
+                    if (savedDisplayMode != null) "（频道记忆）" else "（默认）",
+            )
+            videoPlayerState.displayMode = effectiveDisplayMode
         }
         Configs.videoPlayerSuperResolutionMode = Configs.globalVideoPlayerSuperResolutionMode
         Configs.videoPlayerFrameInterpolationMode = Configs.globalVideoPlayerFrameInterpolationMode

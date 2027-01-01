@@ -19,13 +19,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.Button
 import com.github.mytv.android.ui.material.Visibility
+import com.github.mytv.android.ui.neu.NeuPalette
+import com.github.mytv.android.ui.neu.neuPanel
+import com.github.mytv.android.ui.neu.neuRaised
 import com.github.mytv.android.ui.theme.LocalDynamicCinemaTokens
 import com.github.mytv.android.ui.theme.MyTvTheme
 import com.github.mytv.android.ui.tooling.PreviewWithLayoutGrids
@@ -124,37 +129,14 @@ private fun SnackbarContent(
     type: SnackbarType = SnackbarType.DEFAULT,
     isCompact: Boolean = false,
 ) {
-    val dynamicCinema = LocalDynamicCinemaTokens.current
-    val color = when (type) {
-        SnackbarType.DEFAULT -> SnackbarColorData(
-            containerColors = dynamicCinema.surfaces.overlay,
-            contentColor = dynamicCinema.surfaces.overlayContent,
-            iconContainerColors = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
-        SnackbarType.PRIMARY -> SnackbarColorData(
-            containerColors = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            iconContainerColors = MaterialTheme.colorScheme.onPrimary,
-        )
-
-        SnackbarType.SECONDARY -> SnackbarColorData(
-            containerColors = MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            iconContainerColors = MaterialTheme.colorScheme.onSecondary,
-        )
-
-        SnackbarType.TERTIARY -> SnackbarColorData(
-            containerColors = MaterialTheme.colorScheme.tertiaryContainer,
-            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-            iconContainerColors = MaterialTheme.colorScheme.onTertiary,
-        )
-
-        SnackbarType.ERROR -> SnackbarColorData(
-            containerColors = MaterialTheme.colorScheme.errorContainer,
-            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-            iconContainerColors = MaterialTheme.colorScheme.onError,
-        )
+    val iconTint = when (type) {
+        SnackbarType.ERROR -> NeuPalette.Danger
+        SnackbarType.PRIMARY -> NeuPalette.Accent
+        else -> NeuPalette.Label
+    }
+    val textColor = when (type) {
+        SnackbarType.ERROR -> NeuPalette.Danger
+        else -> NeuPalette.Label
     }
     val leadingIcons = leadingIcon.asImageVector()
     val trailingIcons = trailingIcon.asImageVector()
@@ -163,35 +145,32 @@ private fun SnackbarContent(
         Box(
             modifier = modifier
                 .size(112.dp)
-                .background(
-                    color.containerColors.copy(alpha = 0.78f),
-                    dynamicCinema.shapes.item,
-                ),
+                .neuPanel(22.dp),
             contentAlignment = Alignment.Center,
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (showLeadingIcon) {
                     if (leadingLoading) {
                         ProgressIndicator(
-                            modifier = Modifier.size(40.dp),
-                            color = color.contentColor,
+                            modifier = Modifier.size(36.dp),
+                            color = NeuPalette.Accent,
                         )
                     } else {
                         Icon(
                             imageVector = leadingIcons,
                             contentDescription = null,
-                            modifier = Modifier.size(40.dp),
-                            tint = color.contentColor,
+                            modifier = Modifier.size(36.dp),
+                            tint = iconTint,
                         )
                     }
                 }
                 Text(
                     text = text,
-                    color = color.contentColor,
-                    style = MaterialTheme.typography.titleMedium,
+                    color = textColor,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
                 )
             }
         }
@@ -199,28 +178,33 @@ private fun SnackbarContent(
         Box(
             modifier = modifier
                 .sizeIn(maxWidth = 556.dp)
-                .background(color.containerColors, dynamicCinema.shapes.item)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .neuPanel(22.dp)
+                .padding(horizontal = 18.dp, vertical = 11.dp),
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 SnackbarContentIcon(
                     showIcon = showLeadingIcon,
                     icon = leadingIcons,
-                    iconColor = color.contentColor,
-                    iconContainerColors = color.iconContainerColors,
+                    iconColor = iconTint,
                     loading = leadingLoading,
                 )
 
-                Text(text, color = color.contentColor)
+                Text(
+                    text = text,
+                    color = textColor,
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                )
 
                 SnackbarContentIcon(
                     showIcon = showTrailingIcon,
                     icon = trailingIcons,
-                    iconColor = color.contentColor,
-                    iconContainerColors = color.iconContainerColors,
+                    iconColor = iconTint,
                     loading = trailingLoading,
                 )
             }
@@ -234,20 +218,21 @@ private fun SnackbarContentIcon(
     showIcon: Boolean,
     icon: ImageVector,
     iconColor: Color,
-    iconContainerColors: Color,
     loading: Boolean = false,
 ) {
     if (showIcon) {
         if (loading) {
             ProgressIndicator(
                 modifier = modifier.size(24.dp),
-                color = iconColor,
+                color = NeuPalette.Accent,
             )
         } else {
+            // 陶瓷风格纯白圆形立体图标按钮，与浮层陶瓷质感保持统一
             Box(
-            modifier = modifier
-                .background(iconContainerColors, CircleShape)
-                .padding(8.dp),
+                modifier = modifier
+                    .size(30.dp)
+                    .neuRaised(corner = 15.dp, focusProgress = { 0.9f }, circle = true),
+                contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = icon,

@@ -48,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import android.view.KeyEvent
 import com.github.mytv.android.ui.neu.NeuPalette
+import com.github.mytv.android.ui.neu.neuCeramicRow
 import com.github.mytv.android.ui.neu.neuFocusPill
 import com.github.mytv.android.ui.theme.LocalDynamicCinemaTokens
 import com.github.mytv.android.ui.utils.handleKeyEvents
@@ -115,12 +116,19 @@ fun overlayItemColors(isFocused: Boolean): OverlayItemColors {
     )
 }
 
-/** 焦点胶囊：陶瓷面板下用 Aerial TV 凸起瓷白胶囊（neuFocusPill），否则沿用主题胶囊 */
+/** 焦点/生效态背景：陶瓷面板下焦点为凸起瓷白胶囊、生效项为浅凹槽；非陶瓷面板沿用主题胶囊 */
 @Composable
-fun Modifier.overlayItemBackground(colors: OverlayItemColors, shape: Shape): Modifier {
+fun Modifier.overlayItemBackground(
+    colors: OverlayItemColors,
+    shape: Shape,
+    selected: Boolean = false,
+): Modifier {
     if (colors.ceramic) {
-        val focusT = if (colors.focused) 1f else 0f
-        return this.neuFocusPill(12.dp) { focusT }
+        return this.neuCeramicRow(
+            corner = 12.dp,
+            isFocused = { colors.focused },
+            isActive = { selected },
+        )
     }
     val border = colors.border
     return background(colors.container, shape)
@@ -175,7 +183,7 @@ fun OverlayListItem(
             modifier = modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = 44.dp)
-                .overlayItemBackground(colors, shape)
+                .overlayItemBackground(colors, shape, selected = selected)
                 .focusable(interactionSource = interactionSource)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -186,7 +194,7 @@ fun OverlayListItem(
                     modifier = Modifier
                         .width(3.dp)
                         .height(16.dp)
-                        .graphicsLayer { alpha = if (isFocused) 1f else 0f }
+                        .graphicsLayer { alpha = if (isFocused || selected) 1f else 0f }
                         .clip(RoundedCornerShape(2.dp))
                         .background(NeuPalette.Accent)
                 )
@@ -256,7 +264,7 @@ fun OverlayListItem(
             if (trailingContent != null) {
                 trailingContent()
             }
-            if (selected) {
+            if (selected && !colors.ceramic) {
                 Icon(
                     imageVector = Filled.CheckCircle,
                     contentDescription = null,

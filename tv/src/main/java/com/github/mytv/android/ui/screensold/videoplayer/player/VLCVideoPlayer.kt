@@ -1645,6 +1645,10 @@ class VLCVideoPlayer(
     }
 
     override fun onNewVideoLayout(vlcVout: IVLCVout, width: Int, height: Int, visibleWidth: Int, visibleHeight: Int, sarNum: Int, sarDen: Int) {
+        if (visibleWidth > 0 && visibleHeight > 0) {
+            val sar = if (sarNum > 0 && sarDen > 0) sarNum.toFloat() / sarDen else 1f
+            triggerResolution(visibleWidth, visibleHeight, sar)
+        }
         val view: View = (currentSurfaceView ?: currentTextureView)?: return
         view.post {
             val displayW = view.getWidth()

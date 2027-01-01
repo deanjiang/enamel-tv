@@ -2286,7 +2286,8 @@ class IjkVideoPlayer(
         sarNum: Int,
         sarDen: Int
     ) {
-        triggerResolution(width, height)
+        val sar = if (sarNum > 0 && sarDen > 0) sarNum.toFloat() / sarDen else 1f
+        triggerResolution(width, height, sar)
     }
 }
 

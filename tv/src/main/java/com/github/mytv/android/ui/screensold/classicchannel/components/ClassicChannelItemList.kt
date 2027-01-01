@@ -31,8 +31,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import com.github.mytv.android.ui.neu.NeuPalette
-import com.github.mytv.android.ui.neu.neuFocusPill
+import com.github.mytv.android.ui.neu.neuCeramicRow
 import com.github.mytv.android.ui.neu.smoothBackground
+import androidx.compose.runtime.withFrameNanos
 import com.github.mytv.android.ui.utils.Configs
 import com.github.mytv.android.ui.material.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -99,6 +100,7 @@ fun ClassicChannelItemList(
     modifier: Modifier = Modifier,
     shape: Shape = LocalDynamicCinemaTokens.current.shapes.pill,
     channelGroupProvider: () -> ChannelGroup = { ChannelGroup() },
+    listIdentityKeyProvider: (() -> Any)? = null,
     channelSourceProvider: () -> IptvSource? = { null },
     channelListProvider: () -> ChannelList = { ChannelList() },
     initialChannelProvider: () -> Channel = { Channel() },
@@ -106,6 +108,11 @@ fun ClassicChannelItemList(
     onChannelSelected: (Channel) -> Unit = {},
     onChannelFavoriteToggle: (Channel) -> Unit = {},
     onChannelFocused: (Channel) -> Unit = { },
+    onChannelFocusedIndex: ((Int, Channel) -> Unit)? = null,
+    groupHeaderAtIndexProvider: ((Int) -> String?)? = null,
+    channelNoProvider: ((Channel) -> String?)? = null,
+    jumpRequestProvider: () -> Triple<Int, Int, Boolean>? = { null },
+    onJumpRequestConsumed: () -> Unit = {},
     epgListProvider: () -> EpgList = { EpgList() },
     showEpgProgrammeProgressProvider: () -> Boolean = { false },
     inFavoriteModeProvider: () -> Boolean = { false },
@@ -115,6 +122,7 @@ fun ClassicChannelItemList(
 ) {
     val focusManager = LocalFocusManager.current
     val channelGroup = channelGroupProvider()
+    val listIdentityKey = listIdentityKeyProvider?.invoke() ?: channelGroup
     val channelSource = channelSourceProvider()
     val channelList = channelListProvider()
     val initialChannel = initialChannelProvider()
@@ -134,7 +142,7 @@ fun ClassicChannelItemList(
         remember(channelList) { List(channelList.size) { FocusRequester() } }
 
     val listState = rememberClassicChannelListState(
-        channelSource, channelGroup, channelList, resolvedInitialChannelIndex,
+        channelSource, listIdentityKey, channelList, resolvedInitialChannelIndex,
     )
     // 焦点是实时选择，不是滚动状态的生命周期 key；目录切换才重新初始化。
     var focusedChannelIndex by remember(listState) { mutableIntStateOf(resolvedInitialChannelIndex) }
@@ -142,13 +150,62 @@ fun ClassicChannelItemList(
         channelList.getOrNull(focusedChannelIndex)?.let(onChannelFocused)
     }
     val currentOnUserAction by rememberUpdatedState(onUserAction)
+    val density = LocalDensity.current
+    val estimatedRowHeightPx = remember(density) { with(density) { 54.dp.roundToPx() } }
+
+    suspend fun scrollCenteredTo(targetIndex: Int) {
+        if (targetIndex !in channelList.indices) return
+        val viewportH = listState.layoutInfo.viewportSize.height
+        val itemH = estimatedRowHeightPx
+        if (viewportH > 0) {
+            val centerOffset = -((viewportH - itemH) / 2).coerceAtLeast(0)
+            listState.scrollToItem(targetIndex, centerOffset)
+        } else {
+            listState.scrollToItem(max(0, targetIndex - 4))
+            withFrameNanos { }
+            val measuredViewportH = listState.layoutInfo.viewportSize.height
+            if (measuredViewportH > 0) {
+                val centerOffset = -((measuredViewportH - itemH) / 2).coerceAtLeast(0)
+                listState.scrollToItem(targetIndex, centerOffset)
+            }
+        }
+    }
+
+    // 首次进入列表时把初始选中频道居中定位
+    LaunchedEffect(listState) {
+        if (resolvedInitialChannelIndex in channelList.indices) {
+            scrollCenteredTo(resolvedInitialChannelIndex)
+        }
+    }
+
     val shouldRequestInitialFocus = shouldRequestInitialChannelFocusProvider()
     if (shouldRequestInitialFocus && resolvedInitialChannelIndex in channelList.indices) {
-        LaunchedEffect(listState, resolvedInitialChannelIndex) {
-            if (listState.layoutInfo.visibleItemsInfo.none { it.index == resolvedInitialChannelIndex }) {
-                // 只处理显式初焦点请求；挂载目标行后仍由原有行级 effect 交接焦点。
-                listState.scrollToItem(max(0, resolvedInitialChannelIndex - 2))
+        LaunchedEffect(listState, resolvedInitialChannelIndex, shouldRequestInitialFocus) {
+            scrollCenteredTo(resolvedInitialChannelIndex)
+            withFrameNanos { }
+            if (itemFocusRequesterList.getOrNull(resolvedInitialChannelIndex)?.tryRequestFocus() == true) {
+                onInitialChannelFocusRequestConsumed()
             }
+        }
+    }
+
+    // 左侧分组点击/切换跳转请求：(targetIndex, seq, requestFocus)
+    val jumpRequest = jumpRequestProvider()
+    LaunchedEffect(jumpRequest, listState, channelList) {
+        if (jumpRequest != null && channelList.isNotEmpty()) {
+            val (rawIdx, _, shouldFocus) = jumpRequest
+            val targetIdx = rawIdx.coerceIn(0, channelList.lastIndex)
+            focusedChannelIndex = targetIdx
+            scrollCenteredTo(targetIdx)
+            if (shouldFocus) {
+                withFrameNanos { }
+                val req = itemFocusRequesterList.getOrNull(targetIdx)
+                if (req?.tryRequestFocus() != true) {
+                    withFrameNanos { }
+                    req?.tryRequestFocus()
+                }
+            }
+            onJumpRequestConsumed()
         }
     }
     LaunchedEffect(listState, onChannelFocusedDebounce) {
@@ -178,28 +235,23 @@ fun ClassicChannelItemList(
         }
     }
     fun scrollToFirst() {
+        if (channelList.isEmpty()) return
         coroutineScope.launch {
             listState.scrollToItem(0)
+            withFrameNanos { }
             firstFocusRequester.tryRequestFocus()
         }
     }
     fun scrollToLast() {
+        if (channelList.isEmpty()) return
         coroutineScope.launch {
             listState.scrollToItem(channelList.lastIndex)
+            withFrameNanos { }
             lastFocusRequester.tryRequestFocus()
         }
     }
 
-    val density = LocalDensity.current
-    val anchorBringIntoViewSpec = remember(density) {
-        // 与 LazyColumn 内部一致按整像素取内边距和行距，落点与 LazyListState(index - 2) 逐像素对齐
-        with(density) {
-            ClassicChannelAnchorBringIntoViewSpec(
-                topPaddingPx = ClassicChannelListVerticalPadding.roundToPx().toFloat(),
-                spacingPx = ClassicChannelListSpacing.roundToPx().toFloat(),
-            )
-        }
-    }
+    val centerBringIntoViewSpec = remember { ClassicChannelCenterBringIntoViewSpec() }
 
     LazyColumn(
         modifier = modifier
@@ -208,17 +260,19 @@ fun ClassicChannelItemList(
             .ifElse(
                 Configs.uiFocusOptimize,
                 Modifier.saveFocusRestorer {
-                    itemFocusRequesterList.getOrElse(resolvedInitialChannelIndex) { FocusRequester.Default }
+                    val restoreIdx = focusedChannelIndex.takeIf { it in channelList.indices }
+                        ?: resolvedInitialChannelIndex
+                    itemFocusRequesterList.getOrElse(restoreIdx) { FocusRequester.Default }
                 },
             ),
         state = listState,
         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(ClassicChannelListSpacing),
-        bringIntoViewSpec = anchorBringIntoViewSpec,
+        bringIntoViewSpec = centerBringIntoViewSpec,
     ) { _ ->
         itemsIndexed(
             items = channelList,
-            key = { _, channel -> channel.hash },
+            key = { index, channel -> "${index}_${channel.hash}" },
             contentType = { _, _ -> "channel" },
         ) { index, channel ->
             val initialFocused by remember(index) {
@@ -227,50 +281,89 @@ fun ClassicChannelItemList(
             val recentEpgProgrammeProvider by rememberUpdatedState(
                 newValue = { epgListProvider().recentProgramme(channel, epgSourceFollowIptv) }
             )
+            val groupHeader = groupHeaderAtIndexProvider?.invoke(index)
 
-            ClassicChannelItem(
-                modifier = Modifier
-                    .ifElse(
-                        index == 0,
-                        Modifier
-                            .handleKeyEvents(onUp = { scrollToLast() })
-                    )
-                    .ifElse(
-                        index == channelList.lastIndex,
-                        Modifier
-                            .handleKeyEvents(onDown = { scrollToFirst() })
-                    ),
-                shape = shape,
-                channelProvider = { channel },
-                onChannelSelected = { onChannelSelected(channel) },
-                onChannelFavoriteToggle = {
-                    if (inFavoriteModeProvider()) {
-                        if (channelList.size == 1) {
-                            focusManager.moveFocus(FocusDirection.Left)
-                        } else if (channelList.first().equals(channel)) {
-                            focusManager.moveFocus(FocusDirection.Down)
-                        } else if (channelList.last().equals(channel)) {
-                            focusManager.moveFocus(FocusDirection.Up)
-                        } else {
-                            focusManager.moveFocus(FocusDirection.Down)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                ClassicChannelItem(
+                    modifier = Modifier
+                        .ifElse(
+                            index == 0,
+                            Modifier
+                                .handleKeyEvents(onUp = { scrollToLast() })
+                        )
+                        .ifElse(
+                            index == channelList.lastIndex,
+                            Modifier
+                                .handleKeyEvents(onDown = { scrollToFirst() })
+                        ),
+                    shape = shape,
+                    channelProvider = { channel },
+                    onChannelSelected = { onChannelSelected(channel) },
+                    onChannelFavoriteToggle = {
+                        if (inFavoriteModeProvider()) {
+                            if (channelList.size == 1) {
+                                focusManager.moveFocus(FocusDirection.Left)
+                            } else if (channelList.first().equals(channel)) {
+                                focusManager.moveFocus(FocusDirection.Down)
+                            } else if (channelList.last().equals(channel)) {
+                                focusManager.moveFocus(FocusDirection.Up)
+                            } else {
+                                focusManager.moveFocus(FocusDirection.Down)
+                            }
                         }
+                        onChannelFavoriteToggle(channel)
+                    },
+                    onChannelFocused = {
+                        focusedChannelIndex = index
+                        onChannelFocusedIndex?.invoke(index, channel)
+                        onChannelFocusedDebounce.send()
+                    },
+                    recentEpgProgrammeProvider = recentEpgProgrammeProvider,
+                    showEpgProgrammeProgressProvider = showEpgProgrammeProgressProvider,
+                    focusRequesterProvider = { itemFocusRequesterList[index] },
+                    initialFocusedProvider = { initialFocused },
+                    shouldRequestInitialFocusProvider = {
+                        shouldRequestInitialChannelFocusProvider()
+                    },
+                    onInitialFocusRequested = onInitialChannelFocusRequestConsumed,
+                    isSelectedProvider = { channel.name == currentChannelProvider().name },
+                    channelNoOverride = channelNoProvider?.invoke(channel),
+                )
+
+                // 自下而上递增列表的分组起点标示：放在该分组首个（编号最小）频道下方，
+                // 与下方上一分组末尾频道隔开 14dp 空白区，不参与焦点切换。
+                if (!groupHeader.isNullOrBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                top = 5.dp,
+                                bottom = if (index < channelList.lastIndex) 14.dp else 4.dp,
+                                start = 12.dp,
+                                end = 12.dp,
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "▲ $groupHeader",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.6.sp,
+                            ),
+                            color = NeuPalette.SecondaryLabel,
+                            maxLines = 1,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(1.dp)
+                                .background(NeuPalette.Hairline.copy(alpha = 0.7f)),
+                        )
                     }
-                    onChannelFavoriteToggle(channel)
-                },
-                onChannelFocused = {
-                    focusedChannelIndex = index
-                    onChannelFocusedDebounce.send()
-                },
-                recentEpgProgrammeProvider = recentEpgProgrammeProvider,
-                showEpgProgrammeProgressProvider = showEpgProgrammeProgressProvider,
-                focusRequesterProvider = { itemFocusRequesterList[index] },
-                initialFocusedProvider = { initialFocused },
-                shouldRequestInitialFocusProvider = {
-                    shouldRequestInitialChannelFocusProvider()
-                },
-                onInitialFocusRequested = onInitialChannelFocusRequestConsumed,
-                isSelectedProvider = { channel.name == currentChannelProvider().name },
-            )
+                }
+            }
         }
     }
 }
@@ -278,34 +371,26 @@ fun ClassicChannelItemList(
 @Composable
 internal fun rememberClassicChannelListState(
     source: IptvSource?,
-    group: ChannelGroup,
+    listIdentityKey: Any,
     channels: ChannelList,
     initialChannelIndex: Int,
-): LazyListState = remember(source, group, channels) {
-    // 不把实时焦点作为生命周期 key，也不对频道集合计算全量 hash。进入目录时初始项落在第 3 行；
-    // 之后的移焦定位交给 ClassicChannelAnchorBringIntoViewSpec，按键当帧平滑滚到同一位置。
-    LazyListState(firstVisibleItemIndex = max(0, initialChannelIndex - ClassicChannelAnchorRows))
+): LazyListState = remember(source, listIdentityKey, channels) {
+    // 初始落在目标上方 4 行，首次布局后立即精确垂直居中；之后由 ClassicChannelCenterBringIntoViewSpec 保持居中滚动。
+    LazyListState(firstVisibleItemIndex = max(0, initialChannelIndex - 4))
 }
 
-private val ClassicChannelListVerticalPadding = 2.dp
 private val ClassicChannelListSpacing = 3.dp
 
-/** 聚焦行上方保留的行数：焦点固定在第 3 行 */
-private const val ClassicChannelAnchorRows = 2
-
 /**
- * 频道列的焦点滚动：把聚焦行固定在第 3 行（上方留两行），与进入目录时 [rememberClassicChannelListState] 的落点一致。
- * 由聚焦行的 bringIntoView 驱动，单按、长按都在按键当帧平滑滚到位，不再等防抖回传后瞬间跳行。
- * 行高按聚焦行自身估算；列表首尾滚不动时动画自行结束；容器放不下三行时退回让聚焦行完整可见。
+ * 频道列的居中焦点滚动：把当前聚焦行保持在窗口垂直中央附近；
+ * 只有滚到列表最顶部或最底部几项时才自然贴边，避免用户找不到当前选中位置。
  */
 @OptIn(ExperimentalFoundationApi::class)
-private class ClassicChannelAnchorBringIntoViewSpec(
-    private val topPaddingPx: Float,
-    private val spacingPx: Float,
-) : BringIntoViewSpec {
+private class ClassicChannelCenterBringIntoViewSpec : BringIntoViewSpec {
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
-        val anchor = topPaddingPx + ClassicChannelAnchorRows * (size + spacingPx)
-        return offset - anchor.coerceIn(0f, max(0f, containerSize - size))
+        if (containerSize <= 0f) return 0f
+        val centerAnchor = ((containerSize - size) / 2f).coerceAtLeast(0f)
+        return offset - centerAnchor
     }
 }
 
@@ -325,6 +410,7 @@ private fun ClassicChannelItem(
     shouldRequestInitialFocusProvider: () -> Boolean = { true },
     onInitialFocusRequested: () -> Unit = {},
     isSelectedProvider: () -> Boolean = { false },
+    channelNoOverride: String? = null,
 ) {
     val channel = channelProvider()
     val isSelected = isSelectedProvider()
@@ -352,7 +438,11 @@ private fun ClassicChannelItem(
         modifier = modifier
             .fillMaxWidth()
             .height(54.dp)
-            .neuFocusPill(12.dp) { focusT }
+            .neuCeramicRow(
+                corner = 12.dp,
+                isFocused = { isFocused },
+                isActive = { isSelected },
+            )
             .focusRequester(focusRequester)
             .onFocusChanged {
                 isFocused = it.isFocused
@@ -367,20 +457,22 @@ private fun ClassicChannelItem(
         horizontalArrangement = Arrangement.spacedBy(9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 3dp Coral focus bar (matches Aerial TV & SmartTube)
+        // 3dp Coral indicator bar (shown on both focused & active/playing rows)
         Box(
             modifier = Modifier
                 .width(3.dp)
                 .height(20.dp)
-                .graphicsLayer { alpha = focusT }
+                .graphicsLayer { alpha = if (isFocused || isSelected) 1f else 0f }
                 .clip(RoundedCornerShape(2.dp))
                 .background(NeuPalette.Accent)
         )
 
-        // Tabular channel number (skip synthetic "00" for history/favorite rows)
-        if (Configs.uiClassicShowChannelNo && channel.index >= 0 && channel.no.isNotBlank() && channel.no != "00") {
+        // Tabular channel number (支持在「最近观看」等合成列表中通过 catalog 补齐真实频道号)
+        val displayChannelNo = channelNoOverride
+            ?: channel.no.takeIf { channel.index >= 0 && it.isNotBlank() && it != "00" }
+        if (Configs.uiClassicShowChannelNo && !displayChannelNo.isNullOrBlank()) {
             Text(
-                text = channel.no,
+                text = displayChannelNo,
                 style = MaterialTheme.typography.labelMedium.copy(
                     fontWeight = FontWeight.SemiBold,
                     fontFeatureSettings = "tnum",
@@ -424,7 +516,7 @@ private fun ClassicChannelItem(
                     fontSize = 14.sp,
                     fontWeight = if (isFocused || isSelected) FontWeight.Bold else FontWeight.SemiBold,
                 ),
-                color = if (isSelected && !isFocused) NeuPalette.Accent else NeuPalette.Label,
+                color = if (isSelected) NeuPalette.Accent else NeuPalette.Label,
             )
             if (nowProgramme != null && nowProgramme.title.isNotBlank()) {
                 Text(

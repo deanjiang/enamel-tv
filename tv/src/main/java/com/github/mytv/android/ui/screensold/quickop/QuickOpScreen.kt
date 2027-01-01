@@ -27,6 +27,7 @@ import com.github.mytv.android.ui.screen.settings.SettingsSubCategories
 import com.github.mytv.android.ui.screensold.channel.ChannelTempHudContent
 import com.github.mytv.android.ui.screensold.components.rememberScreenAutoCloseState
 import com.github.mytv.android.ui.screensold.quickop.components.QuickOpBtnList
+import com.github.mytv.android.ui.screensold.videoplayer.VideoPlayerDisplayMode
 import com.github.mytv.android.ui.screensold.videoplayer.player.VideoPlayer
 import com.github.mytv.android.ui.theme.MyTvTheme
 import com.github.mytv.android.ui.tooling.PreviewWithLayoutGrids
@@ -42,7 +43,8 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import dev.chrisbanes.haze.HazeState
 import com.github.mytv.android.ui.neu.NeuPalette
-import com.github.mytv.android.ui.neu.appleGlassHud
+import com.github.mytv.android.ui.neu.neuPanel
+import com.github.mytv.android.ui.screensold.components.LocalCeramicSurface
 import com.github.mytv.android.ui.rememberChildPadding
 import com.github.mytv.android.ui.theme.LocalDynamicCinemaTokens
 
@@ -58,6 +60,7 @@ fun QuickOpScreen(
     currentPlaybackEpgProgrammeProvider: () -> EpgProgramme? = { null },
     videoPlayerMetadataProvider: () -> VideoPlayer.Metadata = { VideoPlayer.Metadata() },
     videoPlayerRealtimeBitrateProvider: () -> Int? = { null },
+    videoPlayerDisplayModeProvider: () -> VideoPlayerDisplayMode = { Configs.videoPlayerDisplayMode },
     videoPlayerIndicatorProvider:()-> Boolean = { true },
     isFavoriteProvider: () -> Boolean = { false },
     isZappingProvider: () -> Boolean = { false },
@@ -136,6 +139,7 @@ fun QuickOpScreen(
             currentPlaybackEpgProgrammeProvider = currentPlaybackEpgProgrammeProvider,
             videoPlayerMetadataProvider = videoPlayerMetadataProvider,
             videoPlayerRealtimeBitrateProvider = videoPlayerRealtimeBitrateProvider,
+            videoPlayerDisplayModeProvider = videoPlayerDisplayModeProvider,
             videoPlayerIndicatorProvider = videoPlayerIndicatorProvider,
             isFavoriteProvider = isFavoriteProvider,
             isZappingProvider = isZappingProvider,
@@ -179,6 +183,7 @@ private fun QuickOpScreenBottom(
     currentPlaybackEpgProgrammeProvider: () -> EpgProgramme? = { null },
     videoPlayerMetadataProvider: () -> VideoPlayer.Metadata = { VideoPlayer.Metadata() },
     videoPlayerRealtimeBitrateProvider: () -> Int? = { null },
+    videoPlayerDisplayModeProvider: () -> VideoPlayerDisplayMode = { Configs.videoPlayerDisplayMode },
     videoPlayerIndicatorProvider:()-> Boolean = { true },
     isFavoriteProvider: () -> Boolean = { false },
     isZappingProvider: () -> Boolean = { false },
@@ -215,10 +220,14 @@ private fun QuickOpScreenBottom(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .appleGlassHud(24.dp),
+                .neuPanel(26.dp),
         ) {
+            CompositionLocalProvider(
+                LocalContentColor provides NeuPalette.Label,
+                LocalCeramicSurface provides true,
+            ) {
             Column(
-                modifier = Modifier.padding(top = 18.dp, bottom = 14.dp),
+                modifier = Modifier.padding(top = 18.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 QuickOpChannelHeader(
@@ -238,6 +247,7 @@ private fun QuickOpScreenBottom(
                     channelProvider = currentChannelProvider,
                     channelLineIdxProvider = currentChannelLineIdxProvider,
                     playerMetadataProvider = videoPlayerMetadataProvider,
+                    videoPlayerDisplayModeProvider = videoPlayerDisplayModeProvider,
                     videoPlayerIndicatorProvider = videoPlayerIndicatorProvider,
                     onShowIptvSource = onShowIptvSource,
                     onShowEpg = onShowEpg,
@@ -259,6 +269,7 @@ private fun QuickOpScreenBottom(
                     onClearCache = onClearCache,
                     onUserAction = onUserAction,
                 )
+            }
             }
         }
     }
@@ -300,7 +311,7 @@ private fun QuickOpChannelHeader(
     }
     val fpsTag = videoMeta?.frameRate?.takeIf { it >= 24f }?.let { "${it.toInt()}fps" }
 
-    CompositionLocalProvider(LocalContentColor provides NeuPalette.HudLabel) {
+    CompositionLocalProvider(LocalContentColor provides NeuPalette.Label) {
         ChannelTempHudContent(
             modifier = Modifier
                 .fillMaxWidth()

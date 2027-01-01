@@ -30,7 +30,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.mytv.android.ui.neu.NeuPalette
-import com.github.mytv.android.ui.neu.appleGlassHud
+import com.github.mytv.android.ui.neu.neuPanel
 import com.github.mytv.android.ui.neu.smoothBackground
 import com.github.mytv.android.ui.screen.channels.components.ChannelsChannelItemLogo
 import com.github.mytv.android.ui.screensold.videoplayer.player.VideoPlayer
@@ -85,12 +85,12 @@ fun ChannelTempScreen(
     }
     val fpsTag = videoMeta?.frameRate?.takeIf { it >= 24f }?.let { "${it.toInt()}fps" }
 
-    CompositionLocalProvider(LocalContentColor provides NeuPalette.HudLabel) {
+    CompositionLocalProvider(LocalContentColor provides NeuPalette.Label) {
         Box(
             modifier = modifier
                 .width(580.dp)
                 .height(104.dp)
-                .appleGlassHud(24.dp)
+                .neuPanel(24.dp)
                 .padding(horizontal = 20.dp, vertical = 14.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
@@ -129,13 +129,13 @@ internal fun ChannelTempHudContent(
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Channel logo badge on crisp translucent plate
+        // Crisp dark-slate channel logo plate so both white & colorful TV logos read clearly on porcelain
         val fallbackLabel = channel.no.takeIf { channel.index >= 0 && it.isNotBlank() && it != "00" }
             ?: channel.name.take(2)
         Box(
             modifier = Modifier
                 .size(width = 68.dp, height = 40.dp)
-                .smoothBackground(Color.White.copy(alpha = 0.10f), 10.dp)
+                .smoothBackground(NeuPalette.LogoPlate, 10.dp)
                 .padding(horizontal = 7.dp, vertical = 4.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -184,7 +184,7 @@ internal fun ChannelTempHudContent(
                             fontWeight = FontWeight.Bold,
                             fontFeatureSettings = "tnum",
                         ),
-                        color = NeuPalette.AccentSoft,
+                        color = NeuPalette.Accent,
                         maxLines = 1,
                     )
                 }
@@ -195,7 +195,7 @@ internal fun ChannelTempHudContent(
                         fontWeight = FontWeight.Bold,
                         letterSpacing = (-0.2).sp,
                     ),
-                    color = NeuPalette.HudLabel,
+                    color = NeuPalette.Label,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
@@ -225,7 +225,7 @@ internal fun ChannelTempHudContent(
                             fontWeight = FontWeight.SemiBold,
                             letterSpacing = 0.5.sp,
                         ),
-                        color = NeuPalette.HudSecondary,
+                        color = NeuPalette.SecondaryLabel,
                         maxLines = 1,
                     )
                 }
@@ -247,7 +247,7 @@ internal fun ChannelTempHudContent(
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.Medium,
                     ),
-                    color = if (validNow != null) NeuPalette.HudLabel.copy(alpha = 0.92f) else NeuPalette.HudSecondary.copy(alpha = 0.65f),
+                    color = if (validNow != null) NeuPalette.Label.copy(alpha = 0.88f) else NeuPalette.TertiaryLabel,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
@@ -258,26 +258,26 @@ internal fun ChannelTempHudContent(
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontFeatureSettings = "tnum",
                         ),
-                        color = NeuPalette.HudSecondary,
+                        color = NeuPalette.SecondaryLabel,
                         maxLines = 1,
                     )
                 }
             }
 
-            // Fixed Row 3: sleek 3dp Apple TV progress bar (always present so layout never jumps)
+            // Fixed Row 3: recessed ceramic progress track (always present so layout never jumps)
             val fraction = validNow?.progress()?.coerceIn(0f, 1f) ?: 0f
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(3.dp)
+                    .height(4.dp)
                     .clip(RoundedCornerShape(2.dp))
-                    .background(if (validNow != null) NeuPalette.HudTrack else NeuPalette.HudTrack.copy(alpha = 0.14f)),
+                    .background(if (validNow != null) NeuPalette.WellTop else NeuPalette.WellTop.copy(alpha = 0.55f)),
             ) {
                 if (fraction > 0f) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(fraction)
-                            .height(3.dp)
+                            .height(4.dp)
                             .clip(RoundedCornerShape(2.dp))
                             .background(NeuPalette.Accent),
                     )
@@ -297,7 +297,7 @@ internal fun ChannelTempHudContent(
                         Text(
                             text = "下一档  ${validNext.title}",
                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                            color = NeuPalette.HudSecondary,
+                            color = NeuPalette.SecondaryLabel,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -312,9 +312,9 @@ internal fun ChannelTempHudContent(
 private fun HudMetaBadge(text: String) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(5.dp))
-            .background(Color.White.copy(alpha = 0.14f))
-            .padding(horizontal = 6.dp, vertical = 2.dp),
+            .clip(RoundedCornerShape(6.dp))
+            .background(NeuPalette.Hairline.copy(alpha = 0.58f))
+            .padding(horizontal = 7.dp, vertical = 2.dp),
     ) {
         Text(
             text = text,
@@ -323,7 +323,7 @@ private fun HudMetaBadge(text: String) {
                 fontWeight = FontWeight.SemiBold,
                 fontFeatureSettings = "tnum",
             ),
-            color = NeuPalette.HudLabel.copy(alpha = 0.9f),
+            color = NeuPalette.SecondaryLabel,
             maxLines = 1,
         )
     }

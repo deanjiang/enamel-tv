@@ -885,7 +885,10 @@ class FsVideoPlayer(
         sarDen: Int,
     ) {
         if (mp !== _player) return
-        if (width > 0 && height > 0) triggerResolution(width, height)
+        if (width > 0 && height > 0) {
+            val sar = if (sarNum > 0 && sarDen > 0) sarNum.toFloat() / sarDen else 1f
+            triggerResolution(width, height, sar)
+        }
     }
 
     override fun onBufferingUpdate(mp: IMediaPlayer?, percent: Int) {

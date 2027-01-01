@@ -24,6 +24,7 @@ import com.github.mytv.android.ui.screen.settings.settingsVM
 import com.github.mytv.android.ui.screensold.videoplayer.VideoPlayerDisplayMode
 import com.github.mytv.android.ui.screensold.videoplayer.player.VideoPlayer
 import com.github.mytv.android.ui.neu.NeuPalette
+import com.github.mytv.android.ui.neu.neuSubtleRaised
 import com.github.mytv.android.ui.theme.LocalDynamicCinemaTokens
 import com.github.mytv.android.ui.theme.MyTvTheme
 import com.github.mytv.android.ui.utils.Configs
@@ -41,6 +42,14 @@ import androidx.compose.ui.unit.dp
 import com.github.mytv.android.ui.material.LazyRow
 import com.github.mytv.android.ui.material.Visibility
 import com.github.mytv.android.ui.utils.handleKeyEvents
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import com.github.mytv.android.ui.utils.tryRequestFocus
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.focus.focusRequester
 import com.github.mytv.android.R
 import com.github.mytv.core.designsystem.Icon.Filled
@@ -55,6 +64,7 @@ fun QuickOpBtnList(
     channelProvider: () -> Channel = { Channel.EMPTY },
     channelLineIdxProvider: () -> Int = { 0 },
     playerMetadataProvider: () -> VideoPlayer.Metadata = { VideoPlayer.Metadata() },
+    videoPlayerDisplayModeProvider: () -> VideoPlayerDisplayMode = { Configs.videoPlayerDisplayMode },
     videoPlayerIndicatorProvider:() -> Boolean = { true },
     onShowIptvSource: () -> Unit = {},
     onShowEpg: () -> Unit = {},
@@ -79,6 +89,10 @@ fun QuickOpBtnList(
 ) {
     val childPadding = rememberChildPadding()
     val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+    val firstBtnFocusRequester = remember { FocusRequester() }
+    val lastBtnFocusRequester = remember { FocusRequester() }
+    var hasBtnListFocus by remember { mutableStateOf(false) }
     val playerMetadata = playerMetadataProvider()
     val fusionAudioLabel = fusionAudioLabelProvider()
     val settingsViewModel = settingsVM
@@ -87,6 +101,23 @@ fun QuickOpBtnList(
     var currentSubtitleTrack = ""
     val string_channel_line = stringResource(R.string.ui_channel_view_route)
 
+    // 每次打开菜单窗口都确保首项按钮稳妥拿到焦点（等待布局帧，避免首帧落空导致遥控按键失效）
+    LaunchedEffect(Unit) {
+        repeat(4) {
+            withFrameNanos { }
+            if (hasBtnListFocus) return@LaunchedEffect
+            if (firstBtnFocusRequester.tryRequestFocus()) return@LaunchedEffect
+        }
+    }
+
+    // 切换频道导致 WebView/播放器按钮组动态变化时，若焦点意外丢失立即自动恢复到首项
+    LaunchedEffect(videoPlayerIndicatorProvider()) {
+        withFrameNanos { }
+        if (!hasBtnListFocus) {
+            firstBtnFocusRequester.tryRequestFocus()
+        }
+    }
+
     LaunchedEffect(listState) {
         snapshotFlow { listState.isScrollInProgress }.distinctUntilChanged()
             .collect {
@@ -94,113 +125,126 @@ fun QuickOpBtnList(
             }
     }
 
-    // 独立按钮按用途分组，组间一条淡分隔线；按钮顺序与出现条件不变。
-    // 起点左移按钮内边距，第一个图标与上方台标左缘对齐
+    fun focusFirstBtn() {
+        coroutineScope.launch {
+            listState.scrollToItem(0)
+            withFrameNanos { }
+            if (!firstBtnFocusRequester.tryRequestFocus()) {
+                withFrameNanos { }
+                firstBtnFocusRequester.tryRequestFocus()
+            }
+        }
+    }
+
+    fun focusLastBtn() {
+        coroutineScope.launch {
+            val lastIdx = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+            listState.scrollToItem(lastIdx)
+            withFrameNanos { }
+            if (!lastBtnFocusRequester.tryRequestFocus()) {
+                withFrameNanos { }
+                lastBtnFocusRequester.tryRequestFocus()
+            }
+        }
+    }
+
+    // 按用途归类为若干极含蓄的微凸陶瓷托盘，槽内按钮聚焦浮起
     LazyRow(
-        modifier = modifier,
+        modifier = modifier.onFocusChanged {
+            hasBtnListFocus = it.hasFocus
+            if (it.hasFocus) onUserAction()
+        },
         state = listState,
-        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+        initialFocusRequester = firstBtnFocusRequester,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        contentPadding = PaddingValues(
-            start = childPadding.start - QuickOpBtnHorizontalPadding,
-            end = childPadding.end - QuickOpBtnHorizontalPadding,
-        ),
-    ) {runtime ->
-        item(key = 1) {
-            QuickOpBtn(
-                modifier = Modifier
-                    .focusOnLaunchedSaveable()
-                    .focusRequester(runtime.firstItemFocusRequester)
-                    .handleKeyEvents(onLeft = { runtime.scrollToLast() }),
-                title = stringResource(R.string.ui_channel_view_source),
-                imageVector = Filled.Subscriptions,
-                onSelect = onShowIptvSource,
-            )
+        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
+    ) { _ ->
+        item(key = "group-channel") {
+            QuickOpBtnWell {
+                QuickOpBtn(
+                    modifier = Modifier
+                        .focusRequester(firstBtnFocusRequester)
+                        .handleKeyEvents(onLeft = { focusLastBtn() }),
+                    title = stringResource(R.string.ui_channel_view_source),
+                    imageVector = Filled.Subscriptions,
+                    onFocused = onUserAction,
+                    onSelect = onShowIptvSource,
+                )
+                QuickOpBtn(
+                    title = stringResource(R.string.ui_channel_view_epg),
+                    imageVector = Filled.TvGuide,
+                    onFocused = onUserAction,
+                    onSelect = onShowEpg,
+                )
+                val lineName by remember {
+                    derivedStateOf {
+                        channelProvider().lineList.getOrNull(channelLineIdxProvider())?.name
+                            ?: "${string_channel_line}%d".format(channelLineIdxProvider() + 1)
+                    }
+                }
+                QuickOpBtn(
+                    title = lineName,
+                    imageVector = Filled.FormatListBulleted,
+                    onFocused = onUserAction,
+                    onSelect = onShowChannelLine,
+                )
+            }
         }
 
-        item(key = 2) {
-            QuickOpBtn(
-                title = stringResource(R.string.ui_channel_view_epg),
-                imageVector = Filled.TvGuide,
-                onSelect = onShowEpg,
-            )
-        }
-
-        item(key = 3) {
-            val lineName by remember {
-                derivedStateOf {
-                    channelProvider().lineList.getOrNull(channelLineIdxProvider())?.name
-                        ?: "${string_channel_line}%d".format(channelLineIdxProvider() + 1)
+        item(key = "group-playback") {
+            QuickOpBtnWell {
+                QuickOpBtn(
+                    title = stringResource(R.string.ui_channel_view_playback_control),
+                    imageVector = Filled.ControlCamera,
+                    onFocused = onUserAction,
+                    onSelect = onShowVideoPlayerController,
+                )
+                QuickOpBtn(
+                    title = videoPlayerDisplayModeProvider().label,
+                    imageVector = Filled.AspectRatio,
+                    onFocused = onUserAction,
+                    onSelect = onShowVideoPlayerDisplayMode,
+                )
+                if (videoPlayerIndicatorProvider()) {
+                    QuickOpBtn(
+                        title = "${stringResource(R.string.ui_channel_view_player1)}${Configs.videoPlayerCore.label}",
+                        imageVector = Filled.PlayCircle,
+                        onFocused = onUserAction,
+                        onSelect = onShowVideoPlayerCore,
+                    )
+                    QuickOpBtn(
+                        title = ForceDecodeLabel(Configs.videoPlayerForceSoftDecode),
+                        imageVector = Filled.SettingsInputSvideo,
+                        onFocused = onUserAction,
+                        onSelect = {
+                            Configs.videoPlayerForceSoftDecode = !Configs.videoPlayerForceSoftDecode
+                            onVideoPlayerForceSoftDecodeModified()
+                        },
+                    )
                 }
             }
-
-            QuickOpBtn(
-                title = lineName,
-                imageVector = Filled.FormatListBulleted,
-                onSelect = onShowChannelLine,
-            )
         }
 
-        item(key = "divider-channel") { QuickOpBtnDivider() }
-
-        item(key = 4) {
-            QuickOpBtn(
-                title = stringResource(R.string.ui_channel_view_playback_control),
-                imageVector = Filled.ControlCamera,
-                onSelect = onShowVideoPlayerController,
-            )
-        }
-
-        item(key = 5) {
-            QuickOpBtn(
-                title = Configs.videoPlayerDisplayMode.label,
-                imageVector = Filled.AspectRatio,
-                onSelect = onShowVideoPlayerDisplayMode,
-            )
-        }
-        
-        if(videoPlayerIndicatorProvider()){
-            item(key = 6) {
-                QuickOpBtn(
-                    title = "${stringResource(R.string.ui_channel_view_player1)}${Configs.videoPlayerCore.label}",
-                    imageVector = Filled.PlayCircle,
-                    onSelect = onShowVideoPlayerCore,
-                )
-            }
-
-            item(key = 7) {
-                QuickOpBtn(
-                    title = ForceDecodeLabel(Configs.videoPlayerForceSoftDecode),
-                    imageVector = Filled.SettingsInputSvideo,
-                    onSelect = {
-                        Configs.videoPlayerForceSoftDecode = when (Configs.videoPlayerForceSoftDecode) {
-                            true -> false
-                            false -> true
-                        }
-                        onVideoPlayerForceSoftDecodeModified()
-                    },
-                )
-            }
-
-            item(key = "divider-enhancement") { QuickOpBtnDivider() }
-
-            item(key = 8) {
-                QuickOpBtn(
-                    title = SuperResolutionLabel(Configs.videoPlayerSuperResolutionMode),
-                    imageVector = Filled.FullHd,
-                    onSelect = onShowVideoPlayerSuperResolution,
-                )
-            }
-
-            item(key = 9) {
-                QuickOpBtn(
-                    title = FrameInterpolationLabel(
-                        Configs.videoPlayerFrameInterpolationMode,
-                        Configs.videoPlayerInterpolationTargetFps,
-                    ),
-                    imageVector = Filled.SyncAlt,
-                    onSelect = onShowVideoPlayerFrameInterpolation,
-                )
+        if (videoPlayerIndicatorProvider()) {
+            item(key = "group-enhancement") {
+                QuickOpBtnWell {
+                    QuickOpBtn(
+                        title = SuperResolutionLabel(Configs.videoPlayerSuperResolutionMode),
+                        imageVector = Filled.FullHd,
+                        onFocused = onUserAction,
+                        onSelect = onShowVideoPlayerSuperResolution,
+                    )
+                    QuickOpBtn(
+                        title = FrameInterpolationLabel(
+                            Configs.videoPlayerFrameInterpolationMode,
+                            Configs.videoPlayerInterpolationTargetFps,
+                        ),
+                        imageVector = Filled.SyncAlt,
+                        onFocused = onUserAction,
+                        onSelect = onShowVideoPlayerFrameInterpolation,
+                    )
+                }
             }
 
             if (playerMetadata.videoTracks.isNotEmpty() ||
@@ -208,109 +252,99 @@ fun QuickOpBtnList(
                 playerMetadata.subtitleTracks.isNotEmpty() ||
                 fusionAudioLabel != null
             ) {
-                item(key = "divider-tracks") { QuickOpBtnDivider() }
-            }
-
-            if (playerMetadata.videoTracks.isNotEmpty()) {
-                item(key = 10) {
-                    QuickOpBtn(
-                        title = playerMetadataProvider().video?.shortLabel ?: stringResource(R.string.ui_channel_view_video_track),
-                        imageVector = Filled.VideoLibrary,
-                        onSelect = onShowVideoTracks,
-                    )
-                }
-            }
-
-            if (playerMetadata.audioTracks.isNotEmpty()) {
-                item(key = 11) {
-                    QuickOpBtn(
-                        title = playerMetadataProvider().audio?.shortLabel ?: stringResource(R.string.ui_channel_view_audio_track),
-                        imageVector = Filled.MusicNote,
-                        onSelect = onShowAudioTracks,
-                    )
-                }
-            }
-
-            // 声音来源：融合频道进校准页，普通频道去频道页挑声音（画面就是当前这路）
-            if (fusionAudioLabel != null) {
-                item(key = "fusion-audio") {
-                    QuickOpBtn(
-                        title = fusionAudioLabel,
-                        imageVector = Filled.VolumeUp,
-                        onSelect = onShowFusionAudio,
-                    )
-                }
-            }
-
-            if (playerMetadata.subtitleTracks.isNotEmpty()) {
-                item(key = 12) {
-                    QuickOpBtn(
-                        title = playerMetadataProvider().subtitle?.shortLabel ?: stringResource(R.string.ui_channel_view_subtitle),
-                        imageVector = Filled.Subtitles,
-                        onSelect = onShowSubtitleTracks,
-                    )
+                item(key = "group-tracks") {
+                    QuickOpBtnWell {
+                        if (playerMetadata.videoTracks.isNotEmpty()) {
+                            QuickOpBtn(
+                                title = playerMetadataProvider().video?.shortLabel ?: stringResource(R.string.ui_channel_view_video_track),
+                                imageVector = Filled.VideoLibrary,
+                                onFocused = onUserAction,
+                                onSelect = onShowVideoTracks,
+                            )
+                        }
+                        if (playerMetadata.audioTracks.isNotEmpty()) {
+                            QuickOpBtn(
+                                title = playerMetadataProvider().audio?.shortLabel ?: stringResource(R.string.ui_channel_view_audio_track),
+                                imageVector = Filled.MusicNote,
+                                onFocused = onUserAction,
+                                onSelect = onShowAudioTracks,
+                            )
+                        }
+                        if (fusionAudioLabel != null) {
+                            QuickOpBtn(
+                                title = fusionAudioLabel,
+                                imageVector = Filled.VolumeUp,
+                                onFocused = onUserAction,
+                                onSelect = onShowFusionAudio,
+                            )
+                        }
+                        if (playerMetadata.subtitleTracks.isNotEmpty()) {
+                            QuickOpBtn(
+                                title = playerMetadataProvider().subtitle?.shortLabel ?: stringResource(R.string.ui_channel_view_subtitle),
+                                imageVector = Filled.Subtitles,
+                                onFocused = onUserAction,
+                                onSelect = onShowSubtitleTracks,
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        item(key = "divider-misc") { QuickOpBtnDivider() }
-
-        item(key = "cast") {
-            QuickOpBtn(
-                title = stringResource(R.string.ui_channel_view_cast),
-                imageVector = Filled.Cast,
-                onSelect = onShowCast,
-            )
-        }
-
-        item(key = 13) {
-            QuickOpBtn(
-                title = stringResource(R.string.ui_channel_view_clear_cache),
-                imageVector = Filled.ClearAll,
-                onSelect = onClearCache,
-            )
-        }
-
-        // 与设置 → 调试里的同名开关同源（也接遥控器的 INFO 键），放在快捷面板里省得进设置
-        item(key = 16) {
-            QuickOpBtn(
-                title = ShowPlayerMetadataLabel(Configs.debugShowVideoPlayerMetadata),
-                imageVector = Filled.Info,
-                onSelect = {
-                    Configs.debugShowVideoPlayerMetadata = !Configs.debugShowVideoPlayerMetadata
-                },
-            )
-        }
-
-        item(key = 14) {
-            QuickOpBtn(
-                title = stringResource(R.string.ui_channel_view_home),
-                imageVector = Filled.Home,
-                onSelect = onShowDashboardScreen,
-            )
-        }
-
-        item(key = 15) {
-            QuickOpBtn(
-                modifier = Modifier
-                    .focusRequester(runtime.lastItemFocusRequester)
-                    .handleKeyEvents(onRight = { runtime.scrollToFirst() }),
-                title = stringResource(R.string.ui_dashboard_module_settings),
-                imageVector = Filled.Settings,
-                onSelect = onShowMoreSettings,
-            )
+        item(key = "group-system") {
+            QuickOpBtnWell {
+                QuickOpBtn(
+                    title = stringResource(R.string.ui_channel_view_cast),
+                    imageVector = Filled.Cast,
+                    onFocused = onUserAction,
+                    onSelect = onShowCast,
+                )
+                QuickOpBtn(
+                    title = stringResource(R.string.ui_channel_view_clear_cache),
+                    imageVector = Filled.ClearAll,
+                    onFocused = onUserAction,
+                    onSelect = onClearCache,
+                )
+                QuickOpBtn(
+                    title = ShowPlayerMetadataLabel(Configs.debugShowVideoPlayerMetadata),
+                    imageVector = Filled.Info,
+                    onFocused = onUserAction,
+                    onSelect = {
+                        Configs.debugShowVideoPlayerMetadata = !Configs.debugShowVideoPlayerMetadata
+                    },
+                )
+                QuickOpBtn(
+                    title = stringResource(R.string.ui_channel_view_home),
+                    imageVector = Filled.Home,
+                    onFocused = onUserAction,
+                    onSelect = onShowDashboardScreen,
+                )
+                QuickOpBtn(
+                    modifier = Modifier
+                        .focusRequester(lastBtnFocusRequester)
+                        .handleKeyEvents(onRight = { focusFirstBtn() }),
+                    title = stringResource(R.string.ui_dashboard_module_settings),
+                    imageVector = Filled.Settings,
+                    onFocused = onUserAction,
+                    onSelect = onShowMoreSettings,
+                )
+            }
         }
     }
 }
 
-/** 组间分隔线：1×22dp，浮层轨道色 */
+/** 微凸陶瓷分组托盘：极含蓄地轻度隆起以区隔功能组，与代表生效态的浅凹槽及焦点悬浮按钮层次分明 */
 @Composable
-private fun QuickOpBtnDivider() {
-    Box(
+private fun QuickOpBtnWell(
+    content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
+) {
+    Row(
         modifier = Modifier
-            .padding(horizontal = 8.dp)
-            .size(width = 1.dp, height = 22.dp)
-            .background(NeuPalette.HudTrack),
+            .neuSubtleRaised(14.dp)
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content,
     )
 }
 

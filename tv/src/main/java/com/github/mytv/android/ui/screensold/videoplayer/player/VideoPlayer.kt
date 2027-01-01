@@ -1202,7 +1202,7 @@ abstract class VideoPlayer(
     /** 上一次位置采样时看到的帧计数，用于判断这一轮 50ms 内有没有出新帧 */
     private var videoFramesAtLastPositionTick = 0L
 
-    private val onResolutionListeners = mutableListOf<(width: Int, height: Int) -> Unit>()
+    private val onResolutionListeners = mutableListOf<(width: Int, height: Int, pixelWidthHeightRatio: Float) -> Unit>()
     private val onErrorListeners = mutableListOf<(error: PlaybackException?) -> Unit>()
     private val onReadyListeners = mutableListOf<() -> Unit>()
     private val onBufferingListeners = mutableListOf<(buffering: Boolean) -> Unit>()
@@ -1244,9 +1244,10 @@ abstract class VideoPlayer(
         onAheadStateListeners.clear()
     }
 
-    protected fun triggerResolution(width: Int, height: Int) {
+    protected fun triggerResolution(width: Int, height: Int, pixelWidthHeightRatio: Float = 1f) {
+        val sar = if (pixelWidthHeightRatio.isFinite() && pixelWidthHeightRatio > 0f) pixelWidthHeightRatio else 1f
         coroutineScope.launch {
-            onResolutionListeners.forEach { it(width, height) }
+            onResolutionListeners.forEach { it(width, height, sar) }
         }
     }
 
@@ -1810,7 +1811,7 @@ abstract class VideoPlayer(
         }
     }
 
-    fun onResolution(listener: (width: Int, height: Int) -> Unit) {
+    fun onResolution(listener: (width: Int, height: Int, pixelWidthHeightRatio: Float) -> Unit) {
         onResolutionListeners.add(listener)
     }
 

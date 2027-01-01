@@ -23,8 +23,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import com.github.mytv.android.ui.neu.NeuPalette
-import com.github.mytv.android.ui.neu.neuFocusPill
+import com.github.mytv.android.ui.neu.neuCeramicRow
 import com.github.mytv.android.ui.material.LazyColumn
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyListState
@@ -88,8 +89,14 @@ fun ClassicChannelGroupItemList(
     channelSourceProvider: () -> IptvSource = { IptvSource() },
     channelGroupListProvider: () -> ChannelGroupList = { ChannelGroupList() },
     initialChannelGroupProvider: () -> ChannelGroup = { ChannelGroup() },
+    activeChannelGroupProvider: () -> ChannelGroup = initialChannelGroupProvider,
+    isGroupSelectionActiveProvider: () -> Boolean = { true },
     onChannelGroupFocused: (ChannelGroup) -> Unit = {},
     onChannelGroupSelected: (ChannelGroup) -> Unit = {},
+    onMoveDownPastLast: (() -> Unit)? = null,
+    onMoveUpPastFirst: (() -> Unit)? = null,
+    focusEdgeRequestProvider: () -> Pair<Boolean, Int>? = { null },
+    onFocusEdgeRequestConsumed: () -> Unit = {},
     shouldRequestInitialFocusProvider: () -> Boolean = { false },
     onInitialFocusRequested: () -> Unit = {},
     onUserAction: () -> Unit = {},
@@ -97,6 +104,7 @@ fun ClassicChannelGroupItemList(
     val channelGroupList = channelGroupListProvider()
     val channelSource = channelSourceProvider()
     val initialChannelGroup = initialChannelGroupProvider()
+    val activeChannelGroup = activeChannelGroupProvider()
     val itemFocusRequesterList = remember(channelGroupList) { List(channelGroupList.size) { FocusRequester() } }
     var focusedChannelGroup by remember(channelSource) {
         mutableStateOf(
@@ -135,13 +143,42 @@ fun ClassicChannelGroupItemList(
     fun scrollToFirst() {
         coroutineScope.launch {
             listState.scrollToItem(0)
+            withFrameNanos { }
             firstFocusRequester.tryRequestFocus()
         }
     }
     fun scrollToLast() {
         coroutineScope.launch {
             listState.scrollToItem(channelGroupList.lastIndex)
+            withFrameNanos { }
             lastFocusRequester.tryRequestFocus()
+        }
+    }
+
+    // 频道列表上下滚动跨越分组边界时，同步高亮并保证生效分组在可视区域内（不抢走右侧焦点）
+    LaunchedEffect(initialChannelGroup, channelGroupList) {
+        focusedChannelGroup = initialChannelGroup
+        val idx = channelGroupList.indexOf(initialChannelGroup)
+        if (idx >= 0) {
+            val visible = listState.layoutInfo.visibleItemsInfo
+            if (visible.isNotEmpty() && visible.none { it.index == idx }) {
+                val viewportH = listState.layoutInfo.viewportSize.height
+                val itemH = visible.first().size
+                val centerOffset = -((viewportH - itemH) / 2).coerceAtLeast(0)
+                listState.animateScrollToItem(idx, centerOffset)
+            }
+        }
+    }
+
+    val focusEdgeRequest = focusEdgeRequestProvider()
+    LaunchedEffect(focusEdgeRequest, channelGroupList, itemFocusRequesterList) {
+        if (focusEdgeRequest != null && channelGroupList.isNotEmpty()) {
+            val (toFirst, _) = focusEdgeRequest
+            val targetIdx = if (toFirst) 0 else channelGroupList.lastIndex
+            listState.scrollToItem(targetIdx)
+            withFrameNanos { }
+            itemFocusRequesterList.getOrNull(targetIdx)?.tryRequestFocus()
+            onFocusEdgeRequestConsumed()
         }
     }
 
@@ -149,7 +186,11 @@ fun ClassicChannelGroupItemList(
         if (shouldRequestInitialFocus && channelGroupList.isNotEmpty()) {
             val targetIndex = channelGroupList.indexOf(focusedChannelGroup)
             if (targetIndex < 0) return@LaunchedEffect
-            listState.scrollToItem(targetIndex)
+            val viewportH = listState.layoutInfo.viewportSize.height
+            val itemH = listState.layoutInfo.visibleItemsInfo.firstOrNull()?.size ?: 0
+            val centerOffset = if (viewportH > 0 && itemH > 0) -((viewportH - itemH) / 2).coerceAtLeast(0) else 0
+            listState.scrollToItem(targetIndex, centerOffset)
+            withFrameNanos { }
             val focused = itemFocusRequesterList.getOrElse(targetIndex) { FocusRequester.Default }
                 .tryRequestFocus()
             if (focused) onInitialFocusRequested()
@@ -180,18 +221,23 @@ fun ClassicChannelGroupItemList(
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) { _ ->
         itemsIndexed(channelGroupList, key = { index, channelGroup -> channelGroup.hashCode() * 31 + index }) { index, channelGroup ->
-            val isSelected = channelGroup == focusedChannelGroup
+            // 浅槽始终代表当前正在播放的频道所对应的分组，浏览或点击其他分组但未真正切台前不改变浅槽位置
+            val isSelected = isGroupSelectionActiveProvider() && channelGroup == activeChannelGroup
             ClassicChannelGroupItem(
                 modifier = Modifier
                     .ifElse(
                         index == 0,
                         Modifier
-                            .handleKeyEvents(onUp = { scrollToLast() })
+                            .handleKeyEvents(onUp = {
+                                if (onMoveUpPastFirst != null) onMoveUpPastFirst() else scrollToLast()
+                            })
                     )
                     .ifElse(
                         index == channelGroupList.lastIndex,
                         Modifier
-                            .handleKeyEvents(onDown = { scrollToFirst() })
+                            .handleKeyEvents(onDown = {
+                                if (onMoveDownPastLast != null) onMoveDownPastLast() else scrollToFirst()
+                            })
                     ),
                 channelGroupProvider = { channelGroup },
                 isSelectedProvider = { isSelected },
@@ -230,7 +276,11 @@ private fun ClassicChannelGroupItem(
         modifier = modifier
             .fillMaxWidth()
             .height(40.dp)
-            .neuFocusPill(12.dp) { focusT }
+            .neuCeramicRow(
+                corner = 12.dp,
+                isFocused = { isFocused },
+                isActive = { isSelected },
+            )
             .focusRequester(focusRequester)
             .onFocusChanged {
                 isFocused = it.isFocused
@@ -252,7 +302,7 @@ private fun ClassicChannelGroupItem(
             modifier = Modifier
                 .width(3.dp)
                 .height(16.dp)
-                .graphicsLayer { alpha = focusT }
+                .graphicsLayer { alpha = if (isFocused || isSelected) 1f else 0f }
                 .clip(RoundedCornerShape(2.dp))
                 .background(NeuPalette.Accent)
         )
@@ -267,25 +317,12 @@ private fun ClassicChannelGroupItem(
                     fontSize = 14.sp,
                     fontWeight = if (isFocused || isSelected) FontWeight.Bold else FontWeight.Medium,
                 ),
-                color = when {
-                    isFocused -> NeuPalette.Label
-                    isSelected -> NeuPalette.Accent
-                    else -> NeuPalette.Label
-                },
+                color = if (isSelected) NeuPalette.Accent else NeuPalette.Label,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .weight(1f),
             )
-
-            if (isSelected) {
-                Icon(
-                    painter = painterResource(Filled.CheckRes),
-                    contentDescription = null,
-                    tint = NeuPalette.Accent,
-                    modifier = Modifier.size(15.dp),
-                )
-            }
         }
     }
 }

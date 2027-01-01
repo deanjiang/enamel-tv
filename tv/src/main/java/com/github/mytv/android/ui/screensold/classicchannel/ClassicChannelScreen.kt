@@ -29,9 +29,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import com.github.mytv.android.ui.neu.NeuPalette
+import com.github.mytv.android.ui.neu.neuCeramicRow
 import com.github.mytv.android.ui.neu.neuInset
 import com.github.mytv.android.ui.neu.neuPanel
+import com.github.mytv.android.ui.neu.neuRaised
 import com.github.mytv.android.ui.screensold.components.LocalCeramicSurface
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.graphicsLayer
+import com.github.mytv.android.ui.utils.handleKeyEvents
+import com.github.mytv.android.ui.utils.tryRequestFocus
+import com.github.mytv.core.data.utils.Constants
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -113,6 +127,14 @@ import com.github.mytv.android.ui.screen.components.PasswordDialog
 import com.github.mytv.core.designsystem.Icon.Filled
 
 private val ENCRYPTED_GROUP_REGEX = Regex(".*_\\d+$")
+
+private data class FlattenedChannelCatalog(
+    val channels: ChannelList,
+    val groupStartIndex: Map<ChannelGroup, Int>,
+    val startIndexToGroupName: Map<Int, String>,
+    val indexToGroup: List<ChannelGroup>,
+    val channelNoByName: Map<String, String>,
+)
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -206,14 +228,14 @@ fun ClassicChannelScreen(
     val historyEnabled = channelHistoryEnabledProvider()
     val favoriteList = favoriteChannelListProvider()
     val historyList = historyChannelListProvider()
-    val currentSourceGroups = remember(channelGroupList, allChannelsGroup, showAllChannels, favoriteEnabled, historyEnabled, ClassicPanelScreenFavoriteChannelGroup, ClassicPanelScreenHistoryChannelGroup) {
+    // 左侧分组顺序与右侧频道列表方向保持一致：编号小的分组在下方（央视→国际自下而上递增），
+    // 按遥控器上键永远是递增方向，下键永远是递减方向；移除冗余的「收藏」分组，仅在最底部保留「最近观看」。
+    val currentSourceGroups = remember(channelGroupList, allChannelsGroup, showAllChannels, historyEnabled, ClassicPanelScreenFavoriteChannelGroup, ClassicPanelScreenHistoryChannelGroup) {
+        val realList = channelGroupList.filter { it != ClassicPanelScreenFavoriteChannelGroup }
         ChannelGroupList(buildList {
+            addAll(realList.asReversed())
             if (showAllChannels) add(allChannelsGroup)
-            if (favoriteEnabled) add(ClassicPanelScreenFavoriteChannelGroup)
             if (historyEnabled) add(ClassicPanelScreenHistoryChannelGroup)
-            addAll(if (favoriteEnabled && historyEnabled) {
-                channelGroupList.filter { it != ClassicPanelScreenFavoriteChannelGroup }
-            } else channelGroupList)
         })
     }
     val initCurrentGroupIdx by remember {
@@ -248,9 +270,7 @@ fun ClassicChannelScreen(
     // 只有来源未知（外部入口）才沿用面板上次停留的收藏 / 最近页。
     val scopeInitialGroup = remember {
         when (Configs.iptvChannelChangeSource) {
-            ChannelChangeSource.Favorite ->
-                if (favoriteEnabled && favoriteList.any { it.name == currentChannel.name })
-                    ClassicPanelScreenFavoriteChannelGroup else null
+            ChannelChangeSource.Favorite -> null
             ChannelChangeSource.History ->
                 if (historyEnabled && historyList.any { it.name == currentChannel.name })
                     ClassicPanelScreenHistoryChannelGroup else null
@@ -264,18 +284,12 @@ fun ClassicChannelScreen(
             ChannelChangeSource.Auto -> null
         }
     }
-    // 焦点跟着「上次从哪个分组选的台」走：从收藏选就落收藏，从 4K 等分组选就回原分组，
-    // 不能因为正在播的频道恰好也被收藏就一律跳回收藏。
     var focusedChannelGroup by remember {
         mutableStateOf(
             scopeInitialGroup ?: if (historyEnabled && channelHistoryListVisible &&
                 historyList.any { it.name == currentChannel.name }
             ) {
                 ClassicPanelScreenHistoryChannelGroup
-            } else if (favoriteEnabled && channelFavoriteListVisible &&
-                favoriteList.any { it.name == currentChannel.name }
-            ) {
-                ClassicPanelScreenFavoriteChannelGroup
             } else {
                 initChannelGroup ?: emptyChannelGroup
             }
@@ -355,6 +369,97 @@ fun ClassicChannelScreen(
             ?: Channel()
         groupInitialChannel = target
         focusedChannelState.value = target
+    }
+
+    val realGroups = remember(previewIptvSource, channelGroupList, previewChannelGroupList) {
+        if (previewIptvSource == currentIptvSourceProvider()) channelGroupList else previewChannelGroupList
+    }
+    // 完整连续频道目录（自下而上递增：编号最小的 #1 在最底部，编号最大的 #N 在最顶部），
+    // 保证遥控器上键永远递增频道号、下键永远递减频道号，且与左侧分组方向完全一致。
+    // 同时维护「分组 -> 该组最小编号频道的显示索引」与「显示索引 -> 所属分组」的 O(1) 双向映射。
+    val flattenedCatalog = remember(realGroups, encryptedGroups) {
+        val naturalChannels = ArrayList<Channel>()
+        val naturalIndexToGroup = ArrayList<ChannelGroup>()
+        val groupNaturalFirstIndex = HashMap<ChannelGroup, Int>()
+        val channelNoByName = HashMap<String, String>()
+        for (group in realGroups) {
+            if (encryptedGroups && group.name.matches(ENCRYPTED_GROUP_REGEX)) continue
+            if (group.channelList.isEmpty()) continue
+            groupNaturalFirstIndex[group] = naturalChannels.size
+            for (ch in group.channelList) {
+                val naturalNo = (naturalChannels.size + 1).toString().padStart(2, '0')
+                val resolvedNo = ch.no.takeIf { ch.index >= 0 && it.isNotBlank() && it != "00" } ?: naturalNo
+                channelNoByName.putIfAbsent(ch.name, resolvedNo)
+                naturalChannels.add(ch)
+                naturalIndexToGroup.add(group)
+            }
+        }
+        val total = naturalChannels.size
+        val displayChannels = naturalChannels.asReversed()
+        val displayIndexToGroup = naturalIndexToGroup.asReversed()
+        val groupStartIndex = HashMap<ChannelGroup, Int>(groupNaturalFirstIndex.size)
+        val groupBoundaryLabel = HashMap<Int, String>(groupNaturalFirstIndex.size)
+        for ((group, naturalFirst) in groupNaturalFirstIndex) {
+            val displayIdx = total - 1 - naturalFirst
+            groupStartIndex[group] = displayIdx
+            groupBoundaryLabel[displayIdx] = group.name.substringBeforeLast("_")
+        }
+        FlattenedChannelCatalog(
+            channels = ChannelList(displayChannels),
+            groupStartIndex = groupStartIndex,
+            startIndexToGroupName = groupBoundaryLabel,
+            indexToGroup = displayIndexToGroup,
+            channelNoByName = channelNoByName,
+        )
+    }
+
+    // 当前正在播放频道所对应的真实分组：驱动左侧分组栏浅槽高亮，
+    // 仅在真正切换播放频道时变化，点击或浏览其他分组时保持不动。
+    val playingChannelGroup = remember(realGroups, currentChannel.name) {
+        realGroups.firstOrNull { group ->
+            group.channelList.any { it.name == currentChannel.name }
+        } ?: emptyChannelGroup
+    }
+
+    val isSyntheticGroup = previewIptvSource == currentIptvSourceProvider() && (
+        focusedChannelGroup == ClassicPanelScreenFavoriteChannelGroup ||
+            focusedChannelGroup == ClassicPanelScreenHistoryChannelGroup
+    )
+    var jumpRequestSeq by remember { mutableIntStateOf(0) }
+    var channelJumpRequest by remember { mutableStateOf<Triple<Int, Int, Boolean>?>(null) }
+    var regionSettingsOpen by remember { mutableStateOf(false) }
+    var regionSettingsFocusPending by remember { mutableStateOf(false) }
+    var groupEdgeFocusSeq by remember { mutableIntStateOf(0) }
+    var groupEdgeFocusRequest by remember { mutableStateOf<Pair<Boolean, Int>?>(null) }
+    val settingsBtnFocusRequester = remember { FocusRequester() }
+    var focusedRealChannelIndex by remember {
+        mutableIntStateOf(
+            flattenedCatalog.channels.indexOfFirst { it.name == initialFocusedChannel.name }.coerceAtLeast(0)
+        )
+    }
+
+    fun jumpToGroupFirstChannel(group: ChannelGroup, requestFocus: Boolean) {
+        if (previewIptvSource == currentIptvSourceProvider() &&
+            (group == ClassicPanelScreenFavoriteChannelGroup || group == ClassicPanelScreenHistoryChannelGroup)
+        ) {
+            focusedChannelGroup = group
+            focusFirstAvailableChannel(group)
+            if (requestFocus) channelListInitialFocusPending = true
+            return
+        }
+        focusedChannelGroup = group
+        val startIdx = flattenedCatalog.groupStartIndex[group]
+        if (startIdx != null && startIdx in flattenedCatalog.channels.indices) {
+            val firstCh = flattenedCatalog.channels[startIdx]
+            groupInitialChannel = firstCh
+            focusedChannelState.value = firstCh
+            focusedRealChannelIndex = startIdx
+            jumpRequestSeq += 1
+            channelJumpRequest = Triple(startIdx, jumpRequestSeq, requestFocus)
+        } else {
+            focusFirstAvailableChannel(group)
+            if (requestFocus) channelListInitialFocusPending = true
+        }
     }
 
     val showChannelInfoFeature = Configs.uiClassicShowChannelInfo
@@ -443,15 +548,45 @@ fun ClassicChannelScreen(
                 }
             }
 
-            // Column 1: 频道分组 Ceramic Panel (168dp)
+            // Column 1: 频道分组 Ceramic Panel (168dp)，标题左侧「频道」、右侧紧凑圆形设置按钮
             CeramicOverlayColumnPanel(
                 title = "频道",
                 width = 168.dp,
                 modifier = Modifier.onSizeChanged { groupWidth = it.width },
+                headerAction = {
+                    CircularCeramicSettingsButton(
+                        focusRequester = settingsBtnFocusRequester,
+                        isActive = regionSettingsOpen,
+                        onFocused = {
+                            screenAutoCloseState.active()
+                            epgListVisible = false
+                            regionSettingsOpen = true
+                        },
+                        onSelect = {
+                            screenAutoCloseState.active()
+                            epgListVisible = false
+                            regionSettingsOpen = true
+                            regionSettingsFocusPending = true
+                        },
+                        onMoveUp = {
+                            groupEdgeFocusSeq += 1
+                            groupEdgeFocusRequest = false to groupEdgeFocusSeq
+                        },
+                        onMoveDown = {
+                            groupEdgeFocusSeq += 1
+                            groupEdgeFocusRequest = true to groupEdgeFocusSeq
+                        },
+                        onMoveRight = {
+                            regionSettingsOpen = true
+                            regionSettingsFocusPending = true
+                        },
+                    )
+                },
             ) {
                 ClassicChannelGroupItemList(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .fillMaxHeight()
                         .focusProperties {
                             onExit = {
                                 val direction = requestedFocusDirection
@@ -481,14 +616,18 @@ fun ClassicChannelScreen(
                         }
                     },
                     initialChannelGroupProvider = { focusedChannelGroup },
+                    activeChannelGroupProvider = { playingChannelGroup },
+                    isGroupSelectionActiveProvider = { true },
                     onChannelGroupFocused = { group ->
+                        regionSettingsOpen = false
+                        regionSettingsFocusPending = false
                         channelListInitialFocusPending = false
                         if (Configs.iptvChannelGroupEncrypted && group.name.matches(ENCRYPTED_GROUP_REGEX)) {
                             pendingGroup = group
                             showPasswordDialog = true
-                        } else {
-                            focusedChannelGroup = group
-                            focusFirstAvailableChannel(group)
+                        } else if (group != focusedChannelGroup) {
+                            // 在左侧分组栏主动上下切换了不同分组时，右侧频道列表平滑预览到该分组第一个频道
+                            jumpToGroupFirstChannel(group, requestFocus = false)
                             if (previewIptvSource == currentIptvSourceProvider()) {
                                 onChannelFavoriteListVisibleChange(group == ClassicPanelScreenFavoriteChannelGroup)
                                 onChannelHistoryListVisibleChange(group == ClassicPanelScreenHistoryChannelGroup)
@@ -496,29 +635,78 @@ fun ClassicChannelScreen(
                         }
                     },
                     onChannelGroupSelected = { group ->
+                        regionSettingsOpen = false
+                        regionSettingsFocusPending = false
                         if (!Configs.iptvChannelGroupEncrypted || !group.name.matches(ENCRYPTED_GROUP_REGEX)) {
-                            channelListInitialFocusPending = true
+                            // 用户主动点击分组：立即跳转到该分组对应的第一个频道并聚焦（浅槽仍保持在正在播放频道所属分组）
+                            jumpToGroupFirstChannel(group, requestFocus = true)
+                            if (previewIptvSource == currentIptvSourceProvider()) {
+                                onChannelFavoriteListVisibleChange(group == ClassicPanelScreenFavoriteChannelGroup)
+                                onChannelHistoryListVisibleChange(group == ClassicPanelScreenHistoryChannelGroup)
+                            }
                         }
                     },
+                    onMoveDownPastLast = {
+                        settingsBtnFocusRequester.tryRequestFocus()
+                    },
+                    onMoveUpPastFirst = {
+                        settingsBtnFocusRequester.tryRequestFocus()
+                    },
+                    focusEdgeRequestProvider = { groupEdgeFocusRequest },
+                    onFocusEdgeRequestConsumed = { groupEdgeFocusRequest = null },
                     shouldRequestInitialFocusProvider = { channelGroupListInitialFocusPending },
                     onInitialFocusRequested = { channelGroupListInitialFocusPending = false },
                     onUserAction = { screenAutoCloseState.active() },
                 )
             }
 
-            // Column 2: 频道列表 Ceramic Panel (312dp)
-            val activeGroupChannels = if (previewIptvSource == currentIptvSourceProvider()) {
+            // Column 2: 区域设置 Ceramic Panel 或 频道列表 Ceramic Panel (同宽 312dp，切换零位移)
+            if (regionSettingsOpen) {
+                RegionSettingsColumnPanel(
+                    currentIptvSourceProvider = currentIptvSourceProvider,
+                    shouldRequestFocus = regionSettingsFocusPending,
+                    onFocusConsumed = { regionSettingsFocusPending = false },
+                    onExitLeft = { settingsBtnFocusRequester.tryRequestFocus() },
+                    onRegionSelected = { region ->
+                        screenAutoCloseState.active()
+                        val existingList = Configs.iptvSourceList.value
+                        val targetSource = existingList.firstOrNull {
+                            it.url.equals(region.assetUrl, ignoreCase = true)
+                        } ?: IptvSource(
+                            name = "${region.name}精选电视源",
+                            url = region.assetUrl,
+                        ).also { created ->
+                            Configs.iptvSourceList = IptvSourceList(existingList + created)
+                        }
+                        if (currentIptvSourceProvider().url != targetSource.url) {
+                            onIptvSourceChanged(targetSource, null)
+                        }
+                    },
+                )
+            } else {
+            val displayedChannels = if (isSyntheticGroup) {
                 when (focusedChannelGroup) {
                     ClassicPanelScreenFavoriteChannelGroup -> favoriteChannelListProvider()
                     ClassicPanelScreenHistoryChannelGroup -> historyChannelListProvider()
                     else -> focusedChannelGroup.channelList
                 }
+            } else if (flattenedCatalog.channels.isNotEmpty()) {
+                flattenedCatalog.channels
             } else {
                 focusedChannelGroup.channelList
             }
+            val listIdentityKey: Any = if (isSyntheticGroup) focusedChannelGroup else "all_real_channels"
+            val listBadge = if (isSyntheticGroup) {
+                "${displayedChannels.size}"
+            } else if (displayedChannels.isNotEmpty()) {
+                val logicalNo = (displayedChannels.size - focusedRealChannelIndex).coerceIn(1, displayedChannels.size)
+                "$logicalNo/${displayedChannels.size}"
+            } else {
+                "0"
+            }
             CeramicOverlayColumnPanel(
                 title = focusedChannelGroup.name.substringBeforeLast("_").ifBlank { "频道列表" },
-                badge = "${activeGroupChannels.size}",
+                badge = listBadge,
                 width = 312.dp,
                 modifier = Modifier.onSizeChanged { channelListWidth = it.width },
             ) {
@@ -550,8 +738,9 @@ fun ClassicChannelScreen(
                                 }
                             },
                         channelGroupProvider = { focusedChannelGroup },
+                        listIdentityKeyProvider = { listIdentityKey },
                         channelSourceProvider = { previewIptvSource },
-                        channelListProvider = { activeGroupChannels },
+                        channelListProvider = { displayedChannels },
                         epgListProvider = epgListProvider,
                         initialChannelProvider = { groupInitialChannel },
                         currentChannelProvider = currentChannelProvider,
@@ -564,28 +753,47 @@ fun ClassicChannelScreen(
                                 loadedPreview = null
                                 onIptvSourceChanged(previewIptvSource, preview)
                             }
-                            saveLastSelectedGroupName(focusedChannelGroup.name)
+                            val resolvedGroup = if (!isSyntheticGroup) {
+                                flattenedCatalog.indexToGroup.getOrNull(focusedRealChannelIndex) ?: focusedChannelGroup
+                            } else {
+                                focusedChannelGroup
+                            }
+                            saveLastSelectedGroupName(resolvedGroup.name)
                             val changeSource = when {
-                                focusedChannelGroup == ClassicPanelScreenFavoriteChannelGroup ->
+                                resolvedGroup == ClassicPanelScreenFavoriteChannelGroup ->
                                     ChannelChangeSource.Favorite
-                                focusedChannelGroup == ClassicPanelScreenHistoryChannelGroup ->
+                                resolvedGroup == ClassicPanelScreenHistoryChannelGroup ->
                                     ChannelChangeSource.History
-                                showAllChannels && focusedChannelGroup == allChannelsGroup ->
+                                showAllChannels && resolvedGroup == allChannelsGroup ->
                                     ChannelChangeSource.All
                                 else -> ChannelChangeSource.Group
                             }
-                            onChannelSelected(channel, changeSource, focusedChannelGroup.name)
+                            onChannelSelected(channel, changeSource, resolvedGroup.name)
                         },
                         onChannelFavoriteToggle = onChannelFavoriteToggle,
                         onChannelFocused = { channel -> focusedChannelState.value = channel },
+                        onChannelFocusedIndex = { index, channel ->
+                            if (!isSyntheticGroup) {
+                                focusedRealChannelIndex = index
+                                groupInitialChannel = channel
+                                val ownerGroup = flattenedCatalog.indexToGroup.getOrNull(index)
+                                if (ownerGroup != null && ownerGroup != focusedChannelGroup) {
+                                    focusedChannelGroup = ownerGroup
+                                }
+                            }
+                        },
+                        groupHeaderAtIndexProvider = { index ->
+                            if (isSyntheticGroup) null else flattenedCatalog.startIndexToGroupName[index]
+                        },
+                        channelNoProvider = { ch ->
+                            flattenedCatalog.channelNoByName[ch.name]
+                                ?: ch.no.takeIf { ch.index >= 0 && it.isNotBlank() && it != "00" }
+                        },
+                        jumpRequestProvider = { channelJumpRequest },
+                        onJumpRequestConsumed = { channelJumpRequest = null },
                         showEpgProgrammeProgressProvider = showEpgProgrammeProgressProvider,
                         onUserAction = { screenAutoCloseState.active() },
-                        inFavoriteModeProvider = {
-                            previewIptvSource == currentIptvSourceProvider() && (
-                                focusedChannelGroup == ClassicPanelScreenFavoriteChannelGroup ||
-                                focusedChannelGroup == ClassicPanelScreenHistoryChannelGroup
-                            )
-                        },
+                        inFavoriteModeProvider = { isSyntheticGroup },
                         shouldRequestInitialChannelFocusProvider = { channelListInitialFocusPending },
                         onInitialChannelFocusRequestConsumed = { channelListInitialFocusPending = false },
                     )
@@ -593,9 +801,10 @@ fun ClassicChannelScreen(
                     Box(Modifier.fillMaxSize())
                 }
             }
+            }
 
             // Column 3: 节目单 Ceramic Panel (340dp, 按右键展开，同屏无位移、无全屏动画层)
-            if (!sourceListVisible && (epgListVisible || epgAlways)) {
+            if (!regionSettingsOpen && !sourceListVisible && (epgListVisible || epgAlways)) {
                 ClassicEpgColumnPanel(
                     focusedChannelProvider = { focusedChannelState.value },
                     epgListProvider = epgListProvider,
@@ -735,11 +944,179 @@ private fun ClassicEpgColumnPanel(
 }
 
 @Composable
+private fun CircularCeramicSettingsButton(
+    focusRequester: FocusRequester,
+    isActive: Boolean,
+    onFocused: () -> Unit,
+    onSelect: () -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onMoveRight: () -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    var isFocused by remember { mutableStateOf(false) }
+
+    Box(
+        modifier = Modifier
+            .size(32.dp)
+            .then(
+                if (isActive && !isFocused) {
+                    Modifier.neuInset(corner = 16.dp)
+                } else {
+                    Modifier.neuRaised(corner = 16.dp, focusProgress = { if (isFocused) 1f else 0f }, circle = true)
+                }
+            )
+            .focusRequester(focusRequester)
+            .onFocusChanged {
+                isFocused = it.isFocused
+                if (it.isFocused) onFocused()
+            }
+            .handleKeyEvents(
+                onSelect = onSelect,
+                onUp = onMoveUp,
+                onDown = onMoveDown,
+                onRight = onMoveRight,
+                onLeft = {},
+            )
+            .focusable(interactionSource = interactionSource),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = Filled.Settings,
+            contentDescription = "设置",
+            tint = if (isFocused || isActive) NeuPalette.Accent else NeuPalette.SecondaryLabel,
+            modifier = Modifier.size(16.dp),
+        )
+    }
+}
+
+@Composable
+private fun RegionSettingsColumnPanel(
+    currentIptvSourceProvider: () -> IptvSource,
+    shouldRequestFocus: Boolean,
+    onFocusConsumed: () -> Unit,
+    onExitLeft: () -> Unit,
+    onRegionSelected: (Constants.BuiltInRegion) -> Unit,
+) {
+    val regions = Constants.BUILT_IN_REGIONS
+    val currentUrl = currentIptvSourceProvider().url
+    val firstRegionRequester = remember { FocusRequester() }
+
+    LaunchedEffect(shouldRequestFocus) {
+        if (shouldRequestFocus) {
+            withFrameNanos { }
+            if (firstRegionRequester.tryRequestFocus()) {
+                onFocusConsumed()
+            } else {
+                withFrameNanos { }
+                firstRegionRequester.tryRequestFocus()
+                onFocusConsumed()
+            }
+        }
+    }
+
+    CeramicOverlayColumnPanel(
+        title = "设置",
+        badge = "区域",
+        width = 312.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "频道源区域",
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.5.sp,
+                ),
+                color = NeuPalette.SecondaryLabel,
+                modifier = Modifier.padding(start = 6.dp, top = 2.dp),
+            )
+
+            regions.forEachIndexed { idx, region ->
+                val isSelected = currentUrl.equals(region.assetUrl, ignoreCase = true) ||
+                    (regions.size == 1 && idx == 0)
+                val interactionSource = remember { MutableInteractionSource() }
+                var isFocused by remember { mutableStateOf(false) }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 58.dp)
+                        .neuCeramicRow(
+                            corner = 12.dp,
+                            isFocused = { isFocused },
+                            isActive = { isSelected },
+                        )
+                        .then(if (idx == 0) Modifier.focusRequester(firstRegionRequester) else Modifier)
+                        .onFocusChanged { isFocused = it.isFocused }
+                        .handleKeyEvents(
+                            onSelect = { onRegionSelected(region) },
+                            onLeft = onExitLeft,
+                            onRight = {},
+                        )
+                        .focusable(interactionSource = interactionSource)
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height(20.dp)
+                            .graphicsLayer { alpha = if (isFocused || isSelected) 1f else 0f }
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(NeuPalette.Accent)
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Text(
+                            text = region.name,
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontSize = 15.sp,
+                                fontWeight = if (isFocused || isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                            ),
+                            color = if (isSelected) NeuPalette.Accent else NeuPalette.Label,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = region.subtitle,
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                            color = if (isFocused) NeuPalette.Label.copy(alpha = 0.72f) else NeuPalette.SecondaryLabel,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.weight(1f))
+
+            Text(
+                text = "每个区域使用对应网络实测构建的专属 M3U 频道源，新增区域后可在此直接切换。",
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                ),
+                color = NeuPalette.TertiaryLabel,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            )
+        }
+    }
+}
+
+@Composable
 private fun CeramicOverlayColumnPanel(
     title: String,
     width: androidx.compose.ui.unit.Dp,
     modifier: Modifier = Modifier,
     badge: String? = null,
+    headerAction: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     Column(
@@ -753,7 +1130,7 @@ private fun CeramicOverlayColumnPanel(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 36.dp)
-                .padding(start = 8.dp, end = 8.dp, bottom = 12.dp),
+                .padding(start = 8.dp, end = 6.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -769,7 +1146,9 @@ private fun CeramicOverlayColumnPanel(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
-            if (!badge.isNullOrBlank()) {
+            if (headerAction != null) {
+                headerAction()
+            } else if (!badge.isNullOrBlank()) {
                 Text(
                     text = badge,
                     style = MaterialTheme.typography.labelMedium.copy(

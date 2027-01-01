@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -50,14 +51,23 @@ fun LazyRow(
     fun scrollToFirst() {
         coroutineScope.launch {
             state.scrollToItem(0)
-            firstItemFocusRequester.requestFocus()
+            withFrameNanos { }
+            if (!firstItemFocusRequester.tryRequestFocus()) {
+                withFrameNanos { }
+                firstItemFocusRequester.tryRequestFocus()
+            }
         }
     }
 
     fun scrollToLast() {
         coroutineScope.launch {
-            state.scrollToItem(state.layoutInfo.totalItemsCount - 1)
-            lastItemFocusRequester.requestFocus()
+            val lastIdx = (state.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+            state.scrollToItem(lastIdx)
+            withFrameNanos { }
+            if (!lastItemFocusRequester.tryRequestFocus()) {
+                withFrameNanos { }
+                lastItemFocusRequester.tryRequestFocus()
+            }
         }
     }
 
