@@ -144,9 +144,10 @@ fun ClassicChannelItemList(
 
     val density = LocalDensity.current
     val estimatedRowHeightPx = remember(density) { with(density) { 54.dp.roundToPx() } }
+    val verticalPaddingPx = remember(density) { with(density) { 12.dp.roundToPx() } }
 
     BoxWithConstraints(modifier = modifier.fillMaxHeight().fillMaxWidth()) {
-        val initialCenterOffset = -((constraints.maxHeight - estimatedRowHeightPx) / 2).coerceAtLeast(0)
+        val initialCenterOffset = -((constraints.maxHeight - verticalPaddingPx - estimatedRowHeightPx) / 2).coerceAtLeast(0)
         val listState = rememberClassicChannelListState(
             channelSource, listIdentityKey, channelList, resolvedInitialChannelIndex, initialCenterOffset,
         )

@@ -117,10 +117,11 @@ fun ClassicChannelGroupItemList(
 
     val density = androidx.compose.ui.platform.LocalDensity.current
     val estimatedGroupRowHeightPx = remember(density) { with(density) { 48.dp.roundToPx() } }
+    val verticalPaddingPx = remember(density) { with(density) { 12.dp.roundToPx() } }
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth().fillMaxHeight()) {
         val initialIdx = channelGroupList.indexOf(initialChannelGroup).coerceAtLeast(0)
-        val initialCenterOffset = -((constraints.maxHeight - estimatedGroupRowHeightPx) / 2).coerceAtLeast(0)
+        val initialCenterOffset = -((constraints.maxHeight - verticalPaddingPx - estimatedGroupRowHeightPx) / 2).coerceAtLeast(0)
         val listState = rememberLazyListState(initialIdx, initialCenterOffset)
 
     LaunchedEffect(listState) {
