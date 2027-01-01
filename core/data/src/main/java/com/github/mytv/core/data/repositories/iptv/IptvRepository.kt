@@ -55,7 +55,15 @@ class IptvRepository(
     private val rawRepository = IptvRawRepository(source, ioDispatcher)
     private val rawRevisionFile get() = File("${getCacheFile().absolutePath}.raw-revision")
 
+    private fun isAssetSource(): Boolean =
+        source.url.startsWith("asset://", ignoreCase = true)
+
+    private fun apkLastUpdateTime(): Long = runCatching {
+        Globals.context.packageManager.getPackageInfo(Globals.context.packageName, 0).lastUpdateTime
+    }.getOrDefault(0L)
+
     private fun isExpired(lastModified: Long, cacheTime: Long): Boolean {
+        if (isAssetSource() && lastModified < apkLastUpdateTime()) return true
         val timeout =
             nowMillis() - lastModified >= (if (source.sourceType == 1) Long.MAX_VALUE else cacheTime)
         val rawChanged = lastModified < rawRepository.lastModified()
@@ -356,7 +364,12 @@ private class IptvRawRepository(
     private var lastStalkerError: Exception? = null
 
     suspend fun getRaw(cacheTime: Long = 0): String {
-        val data = getOrRefresh(if (source.sourceType == 1) Long.MAX_VALUE else cacheTime) {
+        val effectiveCacheTime = when {
+            source.url.startsWith("asset://", ignoreCase = true) -> 0L
+            source.sourceType == 1 -> Long.MAX_VALUE
+            else -> cacheTime
+        }
+        val data = getOrRefresh(effectiveCacheTime) {
 
             val xtreamEndpoint = if (source.sourceType == 2) resolveXtreamEndpoint(source) else null
             val url = when (source.sourceType) {

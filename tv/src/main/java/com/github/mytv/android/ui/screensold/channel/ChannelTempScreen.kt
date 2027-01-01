@@ -52,6 +52,7 @@ fun ChannelTempScreen(
     hazeStateProvider: () -> HazeState = { HazeState() },
     channelProvider: () -> Channel = { Channel() },
     channelLineIdxProvider: () -> Int = { 0 },
+    channelLinePositionProvider: (() -> Pair<Int, Int>)? = null,
     recentEpgProgrammeProvider: () -> EpgProgrammeRecent? = { null },
     isInTimeShiftProvider: () -> Boolean = { false },
     currentPlaybackEpgProgrammeProvider: () -> EpgProgramme? = { null },
@@ -62,6 +63,13 @@ fun ChannelTempScreen(
     showProgrammeImage: Boolean = false,
 ) {
     val channel = channelProvider()
+    val lineTag = channelLinePositionProvider?.invoke()?.let { (pos, total) ->
+        if (total > 0) "线路 $pos/$total" else null
+    } ?: run {
+        val lineCount = channel.lineList.size
+        val safeLineIdx = channelLineIdxProvider().coerceIn(0, (lineCount - 1).coerceAtLeast(0))
+        if (lineCount > 0) "线路 ${safeLineIdx + 1}/$lineCount" else null
+    }
     val isZapping = isZappingProvider()
     val recentEpg = recentEpgProgrammeProvider()
     val nowProg = currentPlaybackEpgProgrammeProvider() ?: recentEpg?.now
@@ -90,6 +98,7 @@ fun ChannelTempScreen(
                 channel = channel,
                 nowProg = nowProg,
                 nextProg = nextProg,
+                lineTag = lineTag,
                 resTag = resTag,
                 fpsTag = fpsTag,
                 isInTimeShift = isInTimeShiftProvider(),
@@ -105,6 +114,7 @@ internal fun ChannelTempHudContent(
     channel: Channel,
     nowProg: EpgProgramme?,
     nextProg: EpgProgramme?,
+    lineTag: String? = null,
     resTag: String?,
     fpsTag: String?,
     isInTimeShift: Boolean,
@@ -190,6 +200,9 @@ internal fun ChannelTempHudContent(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
+                if (lineTag != null) {
+                    HudMetaBadge(lineTag)
+                }
                 if (resTag != null) {
                     HudMetaBadge(resTag)
                 }

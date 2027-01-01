@@ -26,6 +26,7 @@ import com.github.mytv.core.data.entities.epgsource.EpgSourceType
 import com.github.mytv.core.data.entities.iptvsource.IptvSource
 import com.github.mytv.core.data.network.HttpException
 import com.github.mytv.core.data.repositories.epg.EpgRepository
+import com.github.mytv.core.data.stores.AppStores
 import com.github.mytv.core.data.utils.ChannelAlias
 import com.github.mytv.core.data.utils.Logger
 import com.github.mytv.android.ui.material.Snackbar
@@ -283,21 +284,36 @@ class PlayerViewModel : ViewModel() {
                 ?.let { IptvSourceLoader.loadEpgSources(Configs.iptvSourceCurrent) }
                 ?: Configs.epgSourceList
 
+            val candidateEpgSources = buildList {
+                addAll(epgSources)
+                Configs.epgSourceList.forEach { fallback ->
+                    if (none { it.url == fallback.url }) add(fallback)
+                }
+            }.let { list ->
+                if (AppStores.initialized) AppStores.perfStats.rankEpgSources(list) else list
+            }
+
             val epgLoadResult = if (Configs.epgSourceLoadAll) {
                 val sourceEpgLists = mutableListOf<Pair<EpgSource, EpgList>>()
                 var completed = false
-                epgSources.forEach { epgSourceItem ->
+                candidateEpgSources.forEach { epgSourceItem ->
                     val sourceResult = loadSingleEpg(epgSourceItem, filteredChannels, cacheOnly)
                     sourceEpgLists += epgSourceItem to sourceResult.epgList
                     completed = completed || sourceResult.completed
                 }
                 EpgLoadResult(EpgList.mergeWithSources(sourceEpgLists).epgList, completed)
             } else {
-                val epgSource = Configs.epgSourceFollowIptv
-                    .takeIf { it }
-                    ?.let { epgSources.firstOrNull() }
-                    ?: Configs.epgSourceCurrent
-                loadSingleEpg(epgSource, filteredChannels, cacheOnly)
+                // 按运行态评分优先尝试最优 EPG 源，失败自动降级到下一顺位
+                var best = EpgLoadResult(EpgList(), completed = false)
+                for (sourceItem in candidateEpgSources) {
+                    val res = loadSingleEpg(sourceItem, filteredChannels, cacheOnly)
+                    if (res.completed && res.epgList.isNotEmpty()) {
+                        best = res
+                        break
+                    }
+                    if (!best.completed && res.completed) best = res
+                }
+                best
             }
             if (!cacheOnly && epgLoadResult.completed) {
                 lastEpgRefreshDate = todayDateString()
@@ -327,12 +343,22 @@ class PlayerViewModel : ViewModel() {
         filteredChannels: Set<String>,
         cacheOnly: Boolean,
     ): EpgLoadResult {
+        val startedMs = android.os.SystemClock.elapsedRealtime()
         return try {
             val repository = EpgRepository(epgSource)
             val sourceEpgList = if (cacheOnly) {
                 repository.getCachedEpgListOrNull() ?: EpgList()
             } else {
                 repository.getEpgList(Configs.epgRefreshTimeThreshold < 0, filteredChannels)
+            }
+            if (!cacheOnly && AppStores.initialized) {
+                val elapsedMs = (android.os.SystemClock.elapsedRealtime() - startedMs).coerceAtLeast(1L)
+                AppStores.perfStats.recordEpgFetchAsync(
+                    url = epgSource.url,
+                    success = sourceEpgList.isNotEmpty(),
+                    latencyMs = elapsedMs,
+                    error = if (sourceEpgList.isEmpty()) "empty_epg" else null,
+                )
             }
             // 门户内置 EPG 按门户频道 id 归档，缺少频道元数据时也能由 EpgList.match 兜底
             val matchedEpgList = if (epgSource.type == EpgSourceType.STALKER) {
@@ -347,6 +373,13 @@ class PlayerViewModel : ViewModel() {
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (!cacheOnly && AppStores.initialized) {
+                AppStores.perfStats.recordEpgFetchAsync(
+                    url = epgSource.url,
+                    success = false,
+                    error = e.javaClass.simpleName,
+                )
+            }
             log.w("加载节目单（${epgSource.name}）失败", e)
             EpgLoadResult(EpgList(), completed = false)
         }

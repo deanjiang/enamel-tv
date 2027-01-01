@@ -23,6 +23,7 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import okio.Path.Companion.toOkioPath
 import okhttp3.OkHttpClient
 import com.github.mytv.core.data.AppData
+import com.github.mytv.android.perf.BackgroundProbeScheduler
 import com.github.mytv.android.widget.HomeWidgetRefreshReceiver
 import com.github.mytv.core.data.utils.ProcessUtil
 import kotlin.system.exitProcess
@@ -85,6 +86,7 @@ class MyTVApplication : Application(), SingletonImageLoader.Factory, Configurati
 
         if (isMain) {
             if (!isDeviceProtectedContext) {
+                BackgroundProbeScheduler.schedulePeriodic(applicationContext)
                 ContextCompat.registerReceiver(
                     this,
                     HomeWidgetRefreshReceiver(),

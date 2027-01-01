@@ -27,7 +27,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import java.util.concurrent.TimeUnit
 
-private val sharedOkHttpClient: OkHttpClient by lazy {
+internal val sharedOkHttpClient: OkHttpClient by lazy {
     OkHttpClient.Builder()
         .cookieJar(okhttp3.JavaNetCookieJar(CookieManager()))
         .sslSocketFactory(

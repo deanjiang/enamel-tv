@@ -18,6 +18,7 @@ class XmlEpgFetcherTest {
 
     private fun bodyOf(text: String, contentType: String?): ResponseBody = object : ResponseBody() {
         override fun contentType() = contentType?.toMediaTypeOrNull()
+        override fun contentLength() = text.toByteArray().size.toLong()
         override fun source() = text.byteInputStream().source().buffer()
     }
 

@@ -12,6 +12,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.CookieManager
@@ -73,7 +74,7 @@ fun WebViewScreen(
     val logger = remember { Logger.create("WebViewScreen") }
 
     LaunchedEffect(url) {
-        delay(Configs.webViewLoadTimeout)
+        delay(Configs.webViewLoadTimeout.coerceAtMost(12_000L))
         if (placeholderVisible) {
             logger.e("WebView加载超时")
             state.triggerError("加载超时")
@@ -98,6 +99,21 @@ fun WebViewScreen(
     val webViewPlayer = state.instance as WebViewVideoPlayer
 
     var webViewRef by remember { mutableStateOf<MyWebView?>(null) }
+
+    // 加载完成后若网页自身提示“网络错误/无法加载/地区限制”等且迟迟未出画，主动触发错误切线并扣分
+    LaunchedEffect(url) {
+        delay(4_500L)
+        if (placeholderVisible) {
+            webViewRef?.evaluateJavascript(WEBVIEW_DOM_ERROR_CHECK_JS) { raw: String? ->
+                val text = raw?.trim('"').orEmpty()
+                if (placeholderVisible && text.isNotBlank() && text != "null") {
+                    logger.e("WebView检测到页面错误提示: $text")
+                    state.triggerError("网页加载失败($text)")
+                    placeholderVisible = false
+                }
+            }
+        }
+    }
 
     // 加载阶段隐藏网页本体；脚本报告取到流后（placeholderVisible=false）恢复显示，视频本身仍渲染在 WebView 内
     val pageAlpha = if (hideWebPage && placeholderVisible) 0f else 1f
@@ -148,6 +164,11 @@ fun WebViewScreen(
                             placeholderMessage = "网页页面加载完成，正在初始化..."
                             logger.i("WebView页面加载完成")
                             // placeholderVisible = false
+                        },
+                        onLoadError = { reason ->
+                            logger.e("WebView主框架加载失败: $reason")
+                            placeholderVisible = false
+                            state.triggerError(reason)
                         },
                         blacklist = blacklist,
                         backgroundArgb = backgroundArgb,
@@ -315,9 +336,27 @@ private fun WebView.releaseForCompose() {
     runCatching { destroy() }
 }
 
+private const val WEBVIEW_DOM_ERROR_CHECK_JS = """
+(function() {
+  try {
+    var videos = document.querySelectorAll('video');
+    for (var i = 0; i < videos.length; i++) {
+      if (videos[i].readyState >= 2 && videos[i].videoWidth > 0) return "";
+    }
+    var txt = (document.body && document.body.innerText) ? document.body.innerText : "";
+    var patterns = ["网络错误", "无法加载", "加载失败", "网络连接失败", "网页无法打开", "ERR_", "地区限制", "版权限制", "暂不支持播放", "404 Not Found"];
+    for (var j = 0; j < patterns.length; j++) {
+      if (txt.indexOf(patterns[j]) !== -1) return patterns[j];
+    }
+    return "";
+  } catch (e) { return ""; }
+})();
+"""
+
 class MyClient(
     private val onPageStarted: () -> Unit,
     private val onPageFinished: () -> Unit,
+    private val onLoadError: (String) -> Unit = {},
     private val blacklist: List<String> = emptyList(),
     private val backgroundArgb: Int,
 ) : WebViewClient() {
@@ -341,6 +380,29 @@ class MyClient(
             }
         }
         return super.shouldInterceptRequest(view, request)
+    }
+
+    override fun onReceivedError(
+        view: WebView?,
+        request: WebResourceRequest?,
+        error: WebResourceError?,
+    ) {
+        super.onReceivedError(view, request, error)
+        if (request?.isForMainFrame == true) {
+            onLoadError("webview_net_${error?.errorCode ?: -1}")
+        }
+    }
+
+    override fun onReceivedHttpError(
+        view: WebView?,
+        request: WebResourceRequest?,
+        errorResponse: WebResourceResponse?,
+    ) {
+        super.onReceivedHttpError(view, request, errorResponse)
+        val status = errorResponse?.statusCode ?: 0
+        if (request?.isForMainFrame == true && status >= 400) {
+            onLoadError("webview_http_$status")
+        }
     }
 
     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {

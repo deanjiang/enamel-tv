@@ -69,4 +69,12 @@ object BackgroundPlayBridge {
     fun prev() {
         state?.changeCurrentChannelToPrev()
     }
+
+    fun pauseTelemetry() {
+        state?.pausePlaybackTelemetry()
+    }
+
+    fun resumeTelemetry() {
+        state?.resumePlaybackTelemetry()
+    }
 }

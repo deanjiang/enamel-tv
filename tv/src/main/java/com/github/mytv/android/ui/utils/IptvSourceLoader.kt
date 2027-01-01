@@ -152,6 +152,12 @@ object IptvSourceLoader {
     private suspend fun readChannelGroupListCache(source: IptvSource): ChannelGroupList? {
         val jsonFile = File(Globals.cacheDir, source.cacheFileName("json"))
         if (!jsonFile.exists() || jsonFile.length() == 0L) return null
+        if (source.url.startsWith("asset://", ignoreCase = true)) {
+            val apkUpdatedAt = runCatching {
+                Globals.context.packageManager.getPackageInfo(Globals.context.packageName, 0).lastUpdateTime
+            }.getOrDefault(0L)
+            if (jsonFile.lastModified() < apkUpdatedAt) return null
+        }
         return try {
             currentCoroutineContext().ensureActive()
             Globals.json.decodeFromString<ChannelGroupList>(jsonFile.readText())

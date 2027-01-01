@@ -52,6 +52,7 @@ fun QuickOpScreen(
     hazeStateProvider: () -> HazeState = { HazeState() },
     currentChannelProvider: () -> Channel = { Channel() },
     currentChannelLineIdxProvider: () -> Int = { 0 },
+    channelLinePositionProvider: (() -> Pair<Int, Int>)? = null,
     epgListProvider: () -> EpgList = { EpgList() },
     isInTimeShiftProvider: () -> Boolean = { false },
     currentPlaybackEpgProgrammeProvider: () -> EpgProgramme? = { null },
@@ -129,6 +130,7 @@ fun QuickOpScreen(
             hazeStateProvider = hazeStateProvider,
             currentChannelProvider = currentChannelProvider,
             currentChannelLineIdxProvider = currentChannelLineIdxProvider,
+            channelLinePositionProvider = channelLinePositionProvider,
             epgListProvider = epgListProvider,
             isInTimeShiftProvider = isInTimeShiftProvider,
             currentPlaybackEpgProgrammeProvider = currentPlaybackEpgProgrammeProvider,
@@ -171,6 +173,7 @@ private fun QuickOpScreenBottom(
     hazeStateProvider: () -> HazeState = { HazeState() },
     currentChannelProvider: () -> Channel = { Channel() },
     currentChannelLineIdxProvider: () -> Int = { 0 },
+    channelLinePositionProvider: (() -> Pair<Int, Int>)? = null,
     epgListProvider: () -> EpgList = { EpgList() },
     isInTimeShiftProvider: () -> Boolean = { false },
     currentPlaybackEpgProgrammeProvider: () -> EpgProgramme? = { null },
@@ -220,6 +223,8 @@ private fun QuickOpScreenBottom(
             ) {
                 QuickOpChannelHeader(
                     currentChannelProvider = currentChannelProvider,
+                    currentChannelLineIdxProvider = currentChannelLineIdxProvider,
+                    channelLinePositionProvider = channelLinePositionProvider,
                     epgListProvider = epgListProvider,
                     recentEpgProgrammeProvider = recentEpgProgrammeProvider,
                     epgSourceFollowIptv = epgSourceFollowIptv,
@@ -262,6 +267,8 @@ private fun QuickOpScreenBottom(
 @Composable
 private fun QuickOpChannelHeader(
     currentChannelProvider: () -> Channel,
+    currentChannelLineIdxProvider: () -> Int,
+    channelLinePositionProvider: (() -> Pair<Int, Int>)?,
     epgListProvider: () -> EpgList,
     recentEpgProgrammeProvider: ((Channel) -> EpgProgrammeRecent?)?,
     epgSourceFollowIptv: Boolean,
@@ -271,6 +278,13 @@ private fun QuickOpChannelHeader(
     isZappingProvider: () -> Boolean,
 ) {
     val channel = currentChannelProvider()
+    val lineTag = channelLinePositionProvider?.invoke()?.let { (pos, total) ->
+        if (total > 0) "线路 $pos/$total" else null
+    } ?: run {
+        val lineCount = channel.lineList.size
+        val safeLineIdx = currentChannelLineIdxProvider().coerceIn(0, (lineCount - 1).coerceAtLeast(0))
+        if (lineCount > 0) "线路 ${safeLineIdx + 1}/$lineCount" else null
+    }
     val isZapping = isZappingProvider()
     val recentEpg = recentEpgProgrammeProvider?.invoke(channel)
         ?: epgListProvider().recentProgramme(channel, epgSourceFollowIptv)
@@ -294,6 +308,7 @@ private fun QuickOpChannelHeader(
             channel = channel,
             nowProg = nowProg,
             nextProg = null,
+            lineTag = lineTag,
             resTag = resTag,
             fpsTag = fpsTag,
             isInTimeShift = isInTimeShiftProvider(),

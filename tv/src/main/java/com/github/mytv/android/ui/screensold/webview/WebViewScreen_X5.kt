@@ -83,7 +83,7 @@ fun WebViewScreen_X5(
     }
 
     LaunchedEffect(url) {
-        delay(Configs.webViewLoadTimeout)
+        delay(Configs.webViewLoadTimeout.coerceAtMost(12_000L))
         if (placeholderVisible) {
             logger.e("WebView加载超时")
             state.triggerError("加载超时")
@@ -150,6 +150,11 @@ fun WebViewScreen_X5(
                                     placeholderMessage = "网页页面加载完成，正在初始化..."
                                     logger.i("WebView页面加载完成")
                                     // placeholderVisible = false
+                                },
+                                onLoadError = { reason ->
+                                    logger.e("WebView_X5主框架加载失败: $reason")
+                                    placeholderVisible = false
+                                    state.triggerError(reason)
                                 },
                                 blacklist = blacklist,
                                 backgroundArgb = backgroundArgb,
@@ -294,6 +299,7 @@ class MyChromeClient_X5(
 class MyClient_X5(
     private val onPageStarted: () -> Unit,
     private val onPageFinished: () -> Unit,
+    private val onLoadError: (String) -> Unit = {},
     private val blacklist: List<String> = emptyList(),
     private val backgroundArgb: Int,
 ) : WebViewClient() {
@@ -317,6 +323,29 @@ class MyClient_X5(
             }
         }
         return super.shouldInterceptRequest(view, request)
+    }
+
+    override fun onReceivedError(
+        view: WebView?,
+        request: WebResourceRequest?,
+        error: com.tencent.smtt.export.external.interfaces.WebResourceError?,
+    ) {
+        super.onReceivedError(view, request, error)
+        if (request?.isForMainFrame == true) {
+            onLoadError("webview_x5_net_${error?.errorCode ?: -1}")
+        }
+    }
+
+    override fun onReceivedHttpError(
+        view: WebView?,
+        request: WebResourceRequest?,
+        errorResponse: WebResourceResponse?,
+    ) {
+        super.onReceivedHttpError(view, request, errorResponse)
+        val status = errorResponse?.statusCode ?: 0
+        if (request?.isForMainFrame == true && status >= 400) {
+            onLoadError("webview_x5_http_$status")
+        }
     }
 
     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {

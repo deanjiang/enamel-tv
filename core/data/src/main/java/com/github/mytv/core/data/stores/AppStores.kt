@@ -3,6 +3,7 @@ package com.github.mytv.core.data.stores
 import android.content.Context
 import androidx.room.Room
 import com.github.mytv.core.data.local.AppDatabase
+import com.github.mytv.core.data.perf.PerfStatsRepository
 
 object AppStores {
     lateinit var settings: SettingsStore
@@ -12,6 +13,9 @@ object AppStores {
         private set
 
     lateinit var dataChangeNotifier: DataChangeNotifier
+        private set
+
+    lateinit var perfStats: PerfStatsRepository
         private set
 
     /**
@@ -39,8 +43,9 @@ object AppStores {
                 appContext,
                 AppDatabase::class.java,
                 "mytv-data.db",
-            ).addMigrations(AppDatabase.MIGRATION_1_2).build()
+            ).addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3).build()
             library = RoomLibraryStore(database, dataChangeNotifier = dataChangeNotifier)
+            perfStats = PerfStatsRepository(database.perfStatsDao())
         }
         initialized = true
     }

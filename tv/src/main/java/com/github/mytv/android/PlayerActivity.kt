@@ -52,9 +52,13 @@ import com.github.mytv.android.ui.utils.PlayerCommand
 import com.github.mytv.android.ui.utils.PlayerOrientationController
 import com.github.mytv.android.ui.utils.ProvideAdaptiveLayout
 import com.github.mytv.android.ui.utils.SpStateRegistry
+import com.github.mytv.android.perf.BackgroundProbeScheduler
 import com.github.mytv.core.data.entities.epg.EpgProgramme
+import com.github.mytv.core.data.stores.AppStores
 import com.github.mytv.core.data.utils.Globals
 import com.github.mytv.core.data.utils.SP
+import java.io.FileDescriptor
+import java.io.PrintWriter
 
 /**
  * 播放器独立 Activity。运行在 `:player` 进程（见 Manifest），与主进程共享数据但内存/崩溃隔离。
@@ -300,6 +304,10 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        // 播放页进入前台：立刻取消进行中的后台巡检，并刷新内存评分快照
+        BackgroundProbeScheduler.onPlayerForeground(applicationContext)
+        if (AppStores.initialized) AppStores.perfStats.refreshFromDbAsync()
+        BackgroundPlayBridge.resumeTelemetry()
         // 语音 SINGLE_TOP 会先 onPause 再立刻 onResume：取消尚未执行的启动，
         // 避免 startForegroundService 后 5 秒内没 startForeground 被系统杀掉。
         mainHandler.removeCallbacks(startBackgroundPlayTask)
@@ -333,6 +341,20 @@ class PlayerActivity : AppCompatActivity() {
     override fun onStop() {
         super.onStop()
         needsForegroundRefresh = true
+        BackgroundPlayBridge.pauseTelemetry()
+        if (!isChangingConfigurations) {
+            BackgroundProbeScheduler.onPlayerBackground(applicationContext)
+        }
+    }
+
+    override fun dump(prefix: String, fd: FileDescriptor?, writer: PrintWriter, args: Array<out String>?) {
+        super.dump(prefix, fd, writer, args)
+        if (AppStores.initialized) {
+            AppStores.perfStats.formatDumpSummary().lineSequence().forEach { line ->
+                writer.print(prefix)
+                writer.println(line)
+            }
+        }
     }
 
     override fun onDestroy() {

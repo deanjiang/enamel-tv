@@ -407,3 +407,10 @@
 -keep class com.github.mytv.android.cast.AirPlayNative { *; }
 -keep class com.github.mytv.android.cast.AirPlayNative$Listener { *; }
 -keep class * implements com.github.mytv.android.cast.AirPlayNative$Listener { *; }
+
+# WorkManager 2.7.1 + R8 full-mode: keep reflective InputMerger & ListenableWorker constructors
+-keep class * extends androidx.work.InputMerger { public <init>(); }
+-keep class androidx.work.OverwritingInputMerger { *; }
+-keep class androidx.work.ArrayCreatingInputMerger { *; }
+-keep class * extends androidx.work.ListenableWorker { public <init>(android.content.Context, androidx.work.WorkerParameters); }
+-keep class com.github.mytv.android.perf.BackgroundProbeWorker { *; }

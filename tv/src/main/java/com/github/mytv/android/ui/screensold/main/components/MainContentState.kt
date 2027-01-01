@@ -44,6 +44,7 @@ import com.github.mytv.core.data.utils.ChannelUtil
 import com.github.mytv.core.data.utils.Constants
 import com.github.mytv.core.data.utils.Globals
 import com.github.mytv.core.data.utils.Loggable
+import com.github.mytv.core.data.stores.AppStores
 import com.github.mytv.core.util.utils.urlHost
 import com.github.mytv.android.R
 import com.github.mytv.android.ui.utils.ChannelChangeSource
@@ -71,13 +72,22 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 
-/** 自动选线：禁用线路永不参与，按可播放 URL、可播放 Host、首个可用线路顺序选择。 */
+/** 自动选线：禁用线路永不参与；优先按运行态性能评分降序优选，无统计时回退原有可播放 URL/Host 优先级。 */
 internal fun resolveAvailableLineIdx(
     lineList: List<ChannelLine>,
     playableUrlList: Set<String>,
     playableHostList: Set<String>,
     disabledUrlList: Set<String>,
 ): Int {
+    if (AppStores.initialized) {
+        val ranked = AppStores.perfStats.rankAvailableLineIndices(
+            lineList = lineList,
+            disabledUrlList = disabledUrlList,
+            playableUrlList = playableUrlList,
+            playableHostList = playableHostList,
+        )
+        if (ranked.isNotEmpty()) return ranked.first()
+    }
     val urlIdx = lineList.indexOfFirst { line ->
         line.url !in disabledUrlList && line.url in playableUrlList
     }
@@ -303,6 +313,87 @@ class MainContentState(
     /** 停滞自动重载计数与时间戳（见 [INTERRUPT_RELOAD_WINDOW_MS] / [MAX_INTERRUPT_RELOADS]） */
     private var interruptReloadAttempts = 0
     private var lastInterruptReloadAtMs = 0L
+
+    // 运行态遥测会话（零 UI 干扰，全部异步落入 Room）
+    private var telemetryChannelName: String = ""
+    private var telemetryUrl: String = ""
+    private var telemetryPrepareElapsedMs: Long = 0L
+    private var telemetryReadyElapsedMs: Long = 0L
+    private var telemetryWatchCursorElapsedMs: Long = 0L
+    private var telemetryStabilityCursorElapsedMs: Long = 0L
+    private var telemetryRebufferStartElapsedMs: Long = 0L
+    private var telemetryAccumulatedRebufferMs: Long = 0L
+    private val triedLineIndicesForCurrentChannel = HashSet<Int>()
+
+    /** 把当前观看会话的热度与卡顿稳定性增量冲刷到 Room（换台或退回桌面时调用） */
+    fun flushPlaybackTelemetry() {
+        if (!AppStores.initialized) return
+        val nowElapsed = android.os.SystemClock.elapsedRealtime()
+        val channelName = telemetryChannelName
+        val url = telemetryUrl
+        if (channelName.isBlank() || url.isBlank()) return
+
+        if (telemetryRebufferStartElapsedMs > 0L) {
+            telemetryAccumulatedRebufferMs += (nowElapsed - telemetryRebufferStartElapsedMs).coerceAtLeast(0L)
+            telemetryRebufferStartElapsedMs = nowElapsed
+        }
+
+        if (telemetryReadyElapsedMs > 0L) {
+            val watchDeltaMs = (nowElapsed - telemetryWatchCursorElapsedMs).coerceAtLeast(0L)
+            if (watchDeltaMs >= 15_000L) {
+                AppStores.perfStats.recordChannelWatchAsync(channelName, watchDeltaMs)
+                telemetryWatchCursorElapsedMs = nowElapsed
+            }
+
+            val stabDeltaMs = (nowElapsed - telemetryStabilityCursorElapsedMs).coerceAtLeast(0L)
+            if (stabDeltaMs >= 25_000L) {
+                val stutterSecPerMin = (telemetryAccumulatedRebufferMs / 1000.0) / (stabDeltaMs / 60_000.0)
+                val bitrateKbps = videoPlayerState.realtimeBitrate?.takeIf { it > 0 }?.let { it / 1000.0 }
+                AppStores.perfStats.recordPlaybackStabilityAsync(
+                    url = url,
+                    stutterSecPerMin = stutterSecPerMin,
+                    bitrateKbps = bitrateKbps,
+                )
+                telemetryAccumulatedRebufferMs = 0L
+                telemetryStabilityCursorElapsedMs = nowElapsed
+            }
+        }
+    }
+
+    /** 退回桌面/息屏时冲刷并暂停遥测计时，避免把待机或桌面停留时长误计入观看时长或卡顿时长 */
+    fun pausePlaybackTelemetry() {
+        flushPlaybackTelemetry()
+        telemetryReadyElapsedMs = 0L
+        telemetryWatchCursorElapsedMs = 0L
+        telemetryStabilityCursorElapsedMs = 0L
+        telemetryRebufferStartElapsedMs = 0L
+        telemetryAccumulatedRebufferMs = 0L
+    }
+
+    /** 回到前台继续观看当前频道时重启计时游标（不重复计入起播时延） */
+    fun resumePlaybackTelemetry() {
+        if (telemetryChannelName.isBlank() || telemetryUrl.isBlank()) return
+        if (telemetryReadyElapsedMs == 0L && videoPlayerState.isPlaying) {
+            val nowElapsed = android.os.SystemClock.elapsedRealtime()
+            telemetryReadyElapsedMs = nowElapsed
+            telemetryWatchCursorElapsedMs = nowElapsed
+            telemetryStabilityCursorElapsedMs = nowElapsed
+            telemetryRebufferStartElapsedMs = 0L
+            telemetryAccumulatedRebufferMs = 0L
+        }
+    }
+
+    private fun startPlaybackTelemetrySession(channelName: String, url: String) {
+        val nowElapsed = android.os.SystemClock.elapsedRealtime()
+        telemetryChannelName = channelName
+        telemetryUrl = url
+        telemetryPrepareElapsedMs = nowElapsed
+        telemetryReadyElapsedMs = 0L
+        telemetryWatchCursorElapsedMs = 0L
+        telemetryStabilityCursorElapsedMs = 0L
+        telemetryRebufferStartElapsedMs = 0L
+        telemetryAccumulatedRebufferMs = 0L
+    }
 
     // 在VideoPlayerSeekToMode.RELOAD_URL模式下，播放器SeekTo会覆盖playbackEPG的startAt时间，在这种情况下，播放器中获取的seekto偏差需要加上这里的值
     private var _videoPlayerStartPosOnReloadMode by mutableStateOf(-1L)
@@ -566,6 +657,19 @@ class MainContentState(
             if (fusionSession == null) videoPlayerState.fusionMuted = false
             settingsViewModel.iptvChannelLinePlayableUrlList += currentChannelLine.url
             settingsViewModel.iptvChannelLinePlayableHostList += currentChannelLine.url.urlHost()
+            // 运行态遥测：记录首帧起播时延与可用率
+            if (telemetryReadyElapsedMs == 0L && telemetryUrl == currentChannelLine.url) {
+                val nowElapsed = android.os.SystemClock.elapsedRealtime()
+                telemetryReadyElapsedMs = nowElapsed
+                telemetryWatchCursorElapsedMs = nowElapsed
+                telemetryStabilityCursorElapsedMs = nowElapsed
+                val startupMs = if (telemetryPrepareElapsedMs > 0L) {
+                    (nowElapsed - telemetryPrepareElapsedMs).coerceAtLeast(1L)
+                } else null
+                if (AppStores.initialized) {
+                    AppStores.perfStats.recordPlaybackReadyAsync(currentChannelLine.url, startupMs)
+                }
+            }
             // IJK 关掉了 packet-buffering、不上报缓冲起止（RTSP 直播/回看走 IJK），
             // 只靠 onIsBuffering(false) 收不起换台信息条，就绪后也安排收起
             scheduleTempChannelScreenHide()
@@ -574,18 +678,39 @@ class MainContentState(
         videoPlayerState.onError {
             if (_isZappingChannel || _currentPlaybackEpgProgramme != null) return@onError
 
-            settingsViewModel.iptvChannelLinePlayableUrlList -= currentChannelLine.url
-            settingsViewModel.iptvChannelLinePlayableHostList -= currentChannelLine.url.urlHost()
+            val failedUrl = currentChannelLine.url
+            settingsViewModel.iptvChannelLinePlayableUrlList -= failedUrl
+            settingsViewModel.iptvChannelLinePlayableHostList -= failedUrl.urlHost()
+            if (AppStores.initialized && failedUrl.isNotBlank()) {
+                AppStores.perfStats.recordPlaybackFailureAsync(failedUrl, "player_error")
+            }
 
             val lineList = _currentChannel.lineList
+            triedLineIndicesForCurrentChannel.add(_currentChannelLineIdx)
             // 融合频道：跳过声音一路在用的地址；自动换的线路不写回融合频道
             val audioLineUrl = fusionSession?.audioLine?.url
-            val nextLineIdx = (_currentChannelLineIdx + 1 until lineList.size).firstOrNull { idx ->
-                lineList[idx].url !in settingsViewModel.iptvChannelLineDisabledUrlList &&
+            val rankedCandidates = if (AppStores.initialized) {
+                AppStores.perfStats.rankAvailableLineIndices(
+                    lineList = lineList,
+                    disabledUrlList = settingsViewModel.iptvChannelLineDisabledUrlList,
+                    playableUrlList = settingsViewModel.iptvChannelLinePlayableUrlList,
+                    playableHostList = settingsViewModel.iptvChannelLinePlayableHostList,
+                )
+            } else {
+                lineList.indices.filter { lineList[it].url !in settingsViewModel.iptvChannelLineDisabledUrlList }
+            }
+            val nextLineIdx = rankedCandidates.firstOrNull { idx ->
+                idx !in triedLineIndicesForCurrentChannel &&
                     lineList[idx].url != audioLineUrl
             }
             if (nextLineIdx != null) {
-                changeCurrentChannel(_currentChannel, nextLineIdx, persistFusionLine = false)
+                log.i("线路故障自动切换（按运行态评分排序）: ${_currentChannel.name} #${_currentChannelLineIdx + 1} -> #${nextLineIdx + 1}")
+                changeCurrentChannel(
+                    _currentChannel,
+                    nextLineIdx,
+                    persistFusionLine = false,
+                    fromAutoFailover = true,
+                )
             } else if (lineList.isNotEmpty() &&
                 lineList.all { it.url in settingsViewModel.iptvChannelLineDisabledUrlList }
             ) {
@@ -595,6 +720,9 @@ class MainContentState(
 
         videoPlayerState.onInterrupt {
             if (_isZappingChannel || _isPlaybackEndedOptionScreenVisible) return@onInterrupt
+            if (AppStores.initialized && currentChannelLine.url.isNotBlank()) {
+                AppStores.perfStats.recordPlaybackFailureAsync(currentChannelLine.url, "playback_stall")
+            }
             val now = System.currentTimeMillis()
             if (now - lastInterruptReloadAtMs > INTERRUPT_RELOAD_WINDOW_MS) {
                 interruptReloadAttempts = 0
@@ -626,6 +754,17 @@ class MainContentState(
         }
 
         videoPlayerState.onIsBuffering { isBuffering ->
+            if (telemetryReadyElapsedMs > 0L && !_isZappingChannel && !_overlayPausedVideo) {
+                val nowElapsed = android.os.SystemClock.elapsedRealtime()
+                if (isBuffering) {
+                    if (telemetryRebufferStartElapsedMs == 0L) {
+                        telemetryRebufferStartElapsedMs = nowElapsed
+                    }
+                } else if (telemetryRebufferStartElapsedMs > 0L) {
+                    telemetryAccumulatedRebufferMs += (nowElapsed - telemetryRebufferStartElapsedMs).coerceAtLeast(0L)
+                    telemetryRebufferStartElapsedMs = 0L
+                }
+            }
             if (isBuffering) {
                 _isTempChannelScreenVisible = true
             } else if (!_isZappingChannel) {
@@ -973,6 +1112,7 @@ class MainContentState(
         /** 融合频道：把这次指定的线路写回融合频道的画面一路（自动换线、重载、恢复上次播放时不写） */
         persistFusionLine: Boolean = true,
         fromZap: Boolean = false,
+        fromAutoFailover: Boolean = false,
     ) {
         _uiPriorityResumeJob?.cancel()
         _uiPriorityResumeJob = null
@@ -1040,6 +1180,15 @@ class MainContentState(
             settingsViewModel.iptvChannelLinePlayableHostList -= currentChannelLine.url.urlHost()
         }
 
+        // 切台/切线前冲刷上一个频道的观看热度与稳定性统计
+        flushPlaybackTelemetry()
+        // 非自动故障转移（例如新切频道或用户手动切线）重置本轮已尝试集合，
+        // 确保手动切到故障线路时能自动回退回原先可用的高分主线路，不会卡死在报错页。
+        if (!fromAutoFailover || channel.name != _currentChannel.name || fromZap) {
+            triedLineIndicesForCurrentChannel.clear()
+        }
+        triedLineIndicesForCurrentChannel.add(realLineIdx)
+
         _isTempChannelScreenVisible = true
         if (Configs.iptvChannelChangeBlackScreen) {
             showChannelChangeBlackScreen()
@@ -1048,6 +1197,7 @@ class MainContentState(
         _currentChannel = channel
         _loadedChannel = channel
         _currentChannelLineIdx = realLineIdx
+        startPlaybackTelemetrySession(channel.name, channel.lineList[realLineIdx].url)
         _supportPlayback = isSupportPlayback()
         if(isReplacePlaybackEpgProgramme){
             _currentPlaybackEpgProgramme = playbackEpgProgramme
@@ -1242,27 +1392,50 @@ class MainContentState(
         changeCurrentChannelLine(1)
     }
 
+    /** 当前频道对用户可见的“可用线路”索引列表（已剔除判定不可用的源，且至少保留相对最好的 1 条） */
+    private fun usableLineIndices(channel: Channel): List<Int> {
+        val lineList = channel.lineList
+        if (lineList.isEmpty()) return emptyList()
+        if (AppStores.initialized) {
+            return AppStores.perfStats.usableLineIndicesForUser(
+                lineList = lineList,
+                disabledUrlList = settingsViewModel.iptvChannelLineDisabledUrlList,
+                playableUrlList = settingsViewModel.iptvChannelLinePlayableUrlList,
+                playableHostList = settingsViewModel.iptvChannelLinePlayableHostList,
+            )
+        }
+        return lineList.indices.filter { lineList[it].url !in settingsViewModel.iptvChannelLineDisabledUrlList }
+    }
+
+    /** 信息栏展示用的 (当前可用线路序号 1-based, 可用线路总数) */
+    fun currentLineDisplayPosition(): Pair<Int, Int> {
+        val usable = usableLineIndices(_currentChannel)
+        if (usable.isEmpty()) return 0 to 0
+        val pos = usable.indexOf(_currentChannelLineIdx)
+        return (if (pos >= 0) pos + 1 else 1) to usable.size
+    }
+
     private fun changeCurrentChannelLine(step: Int) {
         val lineList = _currentChannel.lineList
         if (lineList.isEmpty()) return
-        if (lineList.size == 1) {
-            if (lineList[0].url in settingsViewModel.iptvChannelLineDisabledUrlList) {
+        val usable = usableLineIndices(_currentChannel)
+        if (usable.isEmpty()) {
+            if (lineList.all { it.url in settingsViewModel.iptvChannelLineDisabledUrlList }) {
                 Snackbar.show(Globals.context.getString(R.string.ui_channel_all_lines_disabled))
             }
             return
         }
-        var idx = _currentChannelLineIdx
-        repeat(lineList.size) {
-            idx = (idx + step + lineList.size) % lineList.size
-            if (idx != _currentChannelLineIdx &&
-                lineList[idx].url !in settingsViewModel.iptvChannelLineDisabledUrlList
-            ) {
-                changeCurrentChannel(_currentChannel, idx)
-                return
-            }
+        if (usable.size == 1) {
+            // 仅剩 1 条可用线路时不打断当前播放，只弹出信息栏明示「线路 1/1」
+            _isTempChannelScreenVisible = true
+            scheduleTempChannelScreenHide()
+            return
         }
-        if (lineList.all { it.url in settingsViewModel.iptvChannelLineDisabledUrlList }) {
-            Snackbar.show(Globals.context.getString(R.string.ui_channel_all_lines_disabled))
+        val currentPos = usable.indexOf(_currentChannelLineIdx)
+        val nextPos = if (currentPos < 0) 0 else (currentPos + step + usable.size) % usable.size
+        val targetIdx = usable[nextPos]
+        if (targetIdx != _currentChannelLineIdx) {
+            changeCurrentChannel(_currentChannel, targetIdx)
         }
     }
 

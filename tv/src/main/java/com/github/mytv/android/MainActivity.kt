@@ -37,7 +37,10 @@ import com.github.mytv.android.widget.HomeWidgetRepository
 import com.github.mytv.core.data.entities.channel.Channel
 import com.github.mytv.core.data.entities.channel.ChannelFavorite
 import com.github.mytv.core.data.entities.iptvsource.IptvSourceList
+import com.github.mytv.core.data.stores.AppStores
 import com.github.mytv.core.data.utils.Logger
+import java.io.FileDescriptor
+import java.io.PrintWriter
 import com.github.mytv.core.data.utils.PROGRAM_QUERY
 import com.github.mytv.core.data.utils.SP
 import com.github.mytv.core.data.utils.WATCH_NEXT_QUERY
@@ -399,6 +402,16 @@ class MainActivity : AppCompatActivity() {
             DefaultChannelRecommendationJobService.startJob(context)
         }
     }
+    override fun dump(prefix: String, fd: FileDescriptor?, writer: PrintWriter, args: Array<out String>?) {
+        super.dump(prefix, fd, writer, args)
+        if (AppStores.initialized) {
+            AppStores.perfStats.formatDumpSummary().lineSequence().forEach { line ->
+                writer.print(prefix)
+                writer.println(line)
+            }
+        }
+    }
+
     override fun onDestroy() {
         HttpServer.stopService(applicationContext)
         CastReceiver.stop(applicationContext)

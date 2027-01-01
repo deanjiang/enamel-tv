@@ -1077,6 +1077,7 @@ fun MainContent(
             hazeStateProvider = { hazeState },
             channelProvider = { mainContentState.currentChannel },
             channelLineIdxProvider = { mainContentState.currentChannelLineIdx },
+            channelLinePositionProvider = { mainContentState.currentLineDisplayPosition() },
             recentEpgProgrammeProvider = {
                 mainContentState.recentEpgProgramme(mainContentState.currentChannel, epgSourceFollowIptv)
             },
@@ -1517,6 +1518,7 @@ fun MainContent(
                 hazeStateProvider = { hazeState },
                 currentChannelProvider = { mainContentState.currentChannel },
                 currentChannelLineIdxProvider = { mainContentState.currentChannelLineIdx },
+                channelLinePositionProvider = { mainContentState.currentLineDisplayPosition() },
                 epgListProvider = epgListProvider,
                 isInTimeShiftProvider = { mainContentState.isInTimeShift },
                 currentPlaybackEpgProgrammeProvider = { mainContentState.currentPlaybackEpgProgramme },
@@ -2094,6 +2096,7 @@ private fun ChannelTempHudOverlay(
     hazeStateProvider: () -> HazeState,
     channelProvider: () -> Channel,
     channelLineIdxProvider: () -> Int,
+    channelLinePositionProvider: (() -> Pair<Int, Int>)? = null,
     recentEpgProgrammeProvider: () -> EpgProgrammeRecent?,
     isInTimeShiftProvider: () -> Boolean,
     currentPlaybackEpgProgrammeProvider: () -> EpgProgramme?,
@@ -2114,6 +2117,7 @@ private fun ChannelTempHudOverlay(
             hazeStateProvider = hazeStateProvider,
             channelProvider = channelProvider,
             channelLineIdxProvider = channelLineIdxProvider,
+            channelLinePositionProvider = channelLinePositionProvider,
             recentEpgProgrammeProvider = recentEpgProgrammeProvider,
             isInTimeShiftProvider = isInTimeShiftProvider,
             currentPlaybackEpgProgrammeProvider = currentPlaybackEpgProgrammeProvider,

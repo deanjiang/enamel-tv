@@ -97,5 +97,10 @@ class LatencyProbeTest {
         override fun isCanceled() = cancelled
         override fun timeout() = timeout
         override fun clone(): Call = RecordingCall()
+        override fun addEventListener(eventListener: okhttp3.EventListener) {}
+        override fun <T : Any> tag(type: kotlin.reflect.KClass<T>): T? = null
+        override fun <T> tag(type: Class<out T>): T? = null
+        override fun <T : Any> tag(type: kotlin.reflect.KClass<T>, computeIfAbsent: () -> T): T = computeIfAbsent()
+        override fun <T : Any> tag(type: Class<T>, computeIfAbsent: () -> T): T = computeIfAbsent()
     }
 }
