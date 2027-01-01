@@ -10,9 +10,11 @@ import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -113,7 +115,13 @@ fun ClassicChannelGroupItemList(
     }
     val shouldRequestInitialFocus = shouldRequestInitialFocusProvider()
 
-    val listState = rememberLazyListState(max(0, channelGroupList.indexOf(initialChannelGroup) - 2))
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val estimatedGroupRowHeightPx = remember(density) { with(density) { 48.dp.roundToPx() } }
+
+    BoxWithConstraints(modifier = modifier.fillMaxWidth().fillMaxHeight()) {
+        val initialIdx = channelGroupList.indexOf(initialChannelGroup).coerceAtLeast(0)
+        val initialCenterOffset = -((constraints.maxHeight - estimatedGroupRowHeightPx) / 2).coerceAtLeast(0)
+        val listState = rememberLazyListState(initialIdx, initialCenterOffset)
 
     LaunchedEffect(listState) {
         snapshotFlow { listState.isScrollInProgress }
@@ -205,9 +213,8 @@ fun ClassicChannelGroupItemList(
     val listWidth = rememberClassicListWidth(groupNames)
 
     LazyColumn(
-        modifier = modifier
-            .fillMaxWidth()
-            .fillMaxHeight()
+        modifier = Modifier
+            .fillMaxSize()
             .ifElse(
                 Configs.uiFocusOptimize,
                 Modifier.saveFocusRestorer {
@@ -249,6 +256,7 @@ fun ClassicChannelGroupItemList(
                 onSelected = { onChannelGroupSelected(channelGroup) },
             )
         }
+    }
     }
 }
 

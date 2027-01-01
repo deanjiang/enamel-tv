@@ -14,6 +14,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -141,53 +142,48 @@ fun ClassicChannelItemList(
     val itemFocusRequesterList =
         remember(channelList) { List(channelList.size) { FocusRequester() } }
 
-    val listState = rememberClassicChannelListState(
-        channelSource, listIdentityKey, channelList, resolvedInitialChannelIndex,
-    )
-    // 焦点是实时选择，不是滚动状态的生命周期 key；目录切换才重新初始化。
-    var focusedChannelIndex by remember(listState) { mutableIntStateOf(resolvedInitialChannelIndex) }
-    val onChannelFocusedDebounce = rememberDebounceState(wait = 100L) {
-        channelList.getOrNull(focusedChannelIndex)?.let(onChannelFocused)
-    }
-    val currentOnUserAction by rememberUpdatedState(onUserAction)
     val density = LocalDensity.current
     val estimatedRowHeightPx = remember(density) { with(density) { 54.dp.roundToPx() } }
 
-    suspend fun scrollCenteredTo(targetIndex: Int) {
-        if (targetIndex !in channelList.indices) return
-        val viewportH = listState.layoutInfo.viewportSize.height
-        val itemH = estimatedRowHeightPx
-        if (viewportH > 0) {
-            val centerOffset = -((viewportH - itemH) / 2).coerceAtLeast(0)
-            listState.scrollToItem(targetIndex, centerOffset)
-        } else {
-            listState.scrollToItem(max(0, targetIndex - 4))
-            withFrameNanos { }
-            val measuredViewportH = listState.layoutInfo.viewportSize.height
-            if (measuredViewportH > 0) {
-                val centerOffset = -((measuredViewportH - itemH) / 2).coerceAtLeast(0)
+    BoxWithConstraints(modifier = modifier.fillMaxHeight().fillMaxWidth()) {
+        val initialCenterOffset = -((constraints.maxHeight - estimatedRowHeightPx) / 2).coerceAtLeast(0)
+        val listState = rememberClassicChannelListState(
+            channelSource, listIdentityKey, channelList, resolvedInitialChannelIndex, initialCenterOffset,
+        )
+        // 焦点是实时选择，不是滚动状态的生命周期 key；目录切换才重新初始化。
+        var focusedChannelIndex by remember(listState) { mutableIntStateOf(resolvedInitialChannelIndex) }
+        val onChannelFocusedDebounce = rememberDebounceState(wait = 100L) {
+            channelList.getOrNull(focusedChannelIndex)?.let(onChannelFocused)
+        }
+        val currentOnUserAction by rememberUpdatedState(onUserAction)
+
+        suspend fun scrollCenteredTo(targetIndex: Int) {
+            if (targetIndex !in channelList.indices) return
+            val viewportH = listState.layoutInfo.viewportSize.height
+            val itemH = estimatedRowHeightPx
+            if (viewportH > 0) {
+                val centerOffset = -((viewportH - itemH) / 2).coerceAtLeast(0)
                 listState.scrollToItem(targetIndex, centerOffset)
+            } else {
+                listState.scrollToItem(max(0, targetIndex - 4))
+                withFrameNanos { }
+                val measuredViewportH = listState.layoutInfo.viewportSize.height
+                if (measuredViewportH > 0) {
+                    val centerOffset = -((measuredViewportH - itemH) / 2).coerceAtLeast(0)
+                    listState.scrollToItem(targetIndex, centerOffset)
+                }
             }
         }
-    }
 
-    // 首次进入列表时把初始选中频道居中定位
-    LaunchedEffect(listState) {
-        if (resolvedInitialChannelIndex in channelList.indices) {
-            scrollCenteredTo(resolvedInitialChannelIndex)
-        }
-    }
-
-    val shouldRequestInitialFocus = shouldRequestInitialChannelFocusProvider()
-    if (shouldRequestInitialFocus && resolvedInitialChannelIndex in channelList.indices) {
-        LaunchedEffect(listState, resolvedInitialChannelIndex, shouldRequestInitialFocus) {
-            scrollCenteredTo(resolvedInitialChannelIndex)
-            withFrameNanos { }
-            if (itemFocusRequesterList.getOrNull(resolvedInitialChannelIndex)?.tryRequestFocus() == true) {
-                onInitialChannelFocusRequestConsumed()
+        val shouldRequestInitialFocus = shouldRequestInitialChannelFocusProvider()
+        if (shouldRequestInitialFocus && resolvedInitialChannelIndex in channelList.indices) {
+            LaunchedEffect(listState, resolvedInitialChannelIndex, shouldRequestInitialFocus) {
+                withFrameNanos { }
+                if (itemFocusRequesterList.getOrNull(resolvedInitialChannelIndex)?.tryRequestFocus() == true) {
+                    onInitialChannelFocusRequestConsumed()
+                }
             }
         }
-    }
 
     // 左侧分组点击/切换跳转请求：(targetIndex, seq, requestFocus)
     val jumpRequest = jumpRequestProvider()
@@ -254,9 +250,8 @@ fun ClassicChannelItemList(
     val centerBringIntoViewSpec = remember { ClassicChannelCenterBringIntoViewSpec() }
 
     LazyColumn(
-        modifier = modifier
-            .fillMaxHeight()
-            .fillMaxWidth()
+        modifier = Modifier
+            .fillMaxSize()
             .ifElse(
                 Configs.uiFocusOptimize,
                 Modifier.saveFocusRestorer {
@@ -366,6 +361,7 @@ fun ClassicChannelItemList(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -374,9 +370,13 @@ internal fun rememberClassicChannelListState(
     listIdentityKey: Any,
     channels: ChannelList,
     initialChannelIndex: Int,
+    initialScrollOffset: Int = 0,
 ): LazyListState = remember(source, listIdentityKey, channels) {
-    // 初始落在目标上方 4 行，首次布局后立即精确垂直居中；之后由 ClassicChannelCenterBringIntoViewSpec 保持居中滚动。
-    LazyListState(firstVisibleItemIndex = max(0, initialChannelIndex - 4))
+    // 初始直接落在视口居中位置，首帧即精确居中，避免打开窗口后向上跳动。
+    LazyListState(
+        firstVisibleItemIndex = initialChannelIndex.coerceAtLeast(0),
+        firstVisibleItemScrollOffset = initialScrollOffset,
+    )
 }
 
 private val ClassicChannelListSpacing = 3.dp
