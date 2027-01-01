@@ -178,9 +178,13 @@ fun ClassicChannelItemList(
         val shouldRequestInitialFocus = shouldRequestInitialChannelFocusProvider()
         if (shouldRequestInitialFocus && resolvedInitialChannelIndex in channelList.indices) {
             LaunchedEffect(listState, resolvedInitialChannelIndex, shouldRequestInitialFocus) {
-                withFrameNanos { }
-                if (itemFocusRequesterList.getOrNull(resolvedInitialChannelIndex)?.tryRequestFocus() == true) {
-                    onInitialChannelFocusRequestConsumed()
+                val req = itemFocusRequesterList.getOrNull(resolvedInitialChannelIndex) ?: return@LaunchedEffect
+                repeat(6) {
+                    if (req.tryRequestFocus()) {
+                        onInitialChannelFocusRequestConsumed()
+                        return@LaunchedEffect
+                    }
+                    withFrameNanos { }
                 }
             }
         }
@@ -429,8 +433,9 @@ private fun ClassicChannelItem(
     val shouldRequestInitialFocus = shouldRequestInitialFocusProvider()
     LaunchedEffect(initialFocused, shouldRequestInitialFocus) {
         if (initialFocused && shouldRequestInitialFocus) {
-            focusRequester.tryRequestFocus()
-            onInitialFocusRequested()
+            if (focusRequester.tryRequestFocus()) {
+                onInitialFocusRequested()
+            }
         }
     }
 
