@@ -1169,6 +1169,23 @@ private fun RegionSettingsColumnPanel(
                 onExitLeft = onExitLeft,
             )
 
+            Text(
+                text = "无操作自动息屏",
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.5.sp,
+                ),
+                color = NeuPalette.SecondaryLabel,
+                modifier = Modifier.padding(start = 6.dp, top = 6.dp),
+            )
+
+            IdleSleepTimeoutRow(
+                selectedMinutes = Configs.playbackIdleSleepMinutes,
+                onSelectMinutes = { Configs.playbackIdleSleepMinutes = it },
+                onExitLeft = onExitLeft,
+            )
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1406,6 +1423,38 @@ private fun FilterOptionChip(
             color = fg,
             maxLines = 1,
         )
+    }
+}
+
+@Composable
+private fun IdleSleepTimeoutRow(
+    selectedMinutes: Int,
+    onSelectMinutes: (Int) -> Unit,
+    onExitLeft: () -> Unit,
+) {
+    val options = listOf(2 to "2分钟", 360 to "6小时", 720 to "12小时", 0 to "关闭")
+    val requesters = remember { List(options.size) { FocusRequester() } }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        options.forEachIndexed { idx, (minutes, label) ->
+            FilterOptionChip(
+                text = label,
+                active = selectedMinutes == minutes,
+                focusRequester = requesters[idx],
+                onSelect = { onSelectMinutes(minutes) },
+                onLeft = {
+                    if (idx == 0) onExitLeft() else requesters[idx - 1].tryRequestFocus()
+                },
+                onRight = {
+                    if (idx + 1 < requesters.size) requesters[idx + 1].tryRequestFocus()
+                },
+            )
+        }
     }
 }
 

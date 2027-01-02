@@ -255,14 +255,19 @@ fun MainContent(
     }
     val isActivelyPlaying =
         (videoPlayerState.isPlaying || videoPlayerState.isBuffering) && videoPlayerState.error == null
-    LaunchedEffect(mainContentState.currentChannel, isActivelyPlaying) {
-        if (!isActivelyPlaying) return@LaunchedEffect
+    val idleSleepMinutes = Configs.playbackIdleSleepMinutes
+    LaunchedEffect(mainContentState.currentChannel, isActivelyPlaying, idleSleepMinutes) {
+        if (!isActivelyPlaying || idleSleepMinutes <= 0) {
+            IdlePlaybackSleepGuard.idleSleepWarningActive = false
+            return@LaunchedEffect
+        }
+        val limitMs = IdlePlaybackSleepGuard.idleLimitMs(idleSleepMinutes)
         while (true) {
             val anchor = maxOf(IdlePlaybackSleepGuard.lastUserInputElapsedMs, sameChannelStartedElapsedMs)
-            if (android.os.SystemClock.elapsedRealtime() - anchor >= IdlePlaybackSleepGuard.IDLE_LIMIT_MS) {
+            if (android.os.SystemClock.elapsedRealtime() - anchor >= limitMs) {
                 IdlePlaybackSleepGuard.idleSleepWarningActive = true
             }
-            kotlinx.coroutines.delay(30_000L)
+            kotlinx.coroutines.delay(5_000L)
         }
     }
     val shouldKeepScreenOn = isActivelyPlaying && !IdlePlaybackSleepGuard.idleSleepWarningActive
@@ -1857,7 +1862,7 @@ fun MainContent(
                         .padding(horizontal = 24.dp, vertical = 14.dp),
                 ) {
                     androidx.compose.material3.Text(
-                        text = "已连续播放同一频道超过 12 小时且无操作，即将自动息屏；按任意键继续观看",
+                        text = "已连续播放同一频道超过 ${IdlePlaybackSleepGuard.formatDurationLabel(idleSleepMinutes)} 且无操作，即将自动息屏；按任意键继续观看",
                         color = Color(0xFF1F2430),
                         style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
                     )

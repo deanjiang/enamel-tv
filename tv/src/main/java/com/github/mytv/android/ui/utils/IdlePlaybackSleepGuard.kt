@@ -15,7 +15,14 @@ import androidx.compose.runtime.setValue
  * - 无任何用户输入连续播放同一频道超过 12 小时后释放并提示，收到任意输入后重置。
  */
 object IdlePlaybackSleepGuard {
-    const val IDLE_LIMIT_MS: Long = 12L * 60L * 60L * 1000L
+    fun idleLimitMs(minutes: Int = Configs.playbackIdleSleepMinutes): Long =
+        if (minutes <= 0) Long.MAX_VALUE else minutes.toLong() * 60_000L
+
+    fun formatDurationLabel(minutes: Int): String = when {
+        minutes <= 0 -> "关闭"
+        minutes >= 60 && minutes % 60 == 0 -> "${minutes / 60} 小时"
+        else -> "$minutes 分钟"
+    }
 
     var lastUserInputElapsedMs by mutableLongStateOf(SystemClock.elapsedRealtime())
         private set

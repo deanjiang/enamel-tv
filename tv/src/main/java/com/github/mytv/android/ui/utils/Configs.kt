@@ -87,6 +87,9 @@ object Configs {
         /** 上一次成功检查更新的时间戳 */
         APP_UPDATE_LAST_CHECKED_AT,
 
+        /** 连续播放无操作自动息屏分钟数（0 表示关闭，默认 720 = 12 小时） */
+        PLAYBACK_IDLE_SLEEP_MINUTES,
+
         /** 缓存写入外部存储 */
         CACHE_PATH_EXTERNAL,
 
@@ -773,6 +776,9 @@ object Configs {
 
     /** 上一次成功检查更新的时间戳 */
     var appUpdateLastCheckedAt by SpState.long(KEY.APP_UPDATE_LAST_CHECKED_AT.name, 0L)
+
+    /** 连续播放无操作自动息屏分钟数（0 表示关闭，默认 720 = 12 小时） */
+    var playbackIdleSleepMinutes by SpState.int(KEY.PLAYBACK_IDLE_SLEEP_MINUTES.name, 720)
 
     /** 缓存写入外部存储 */
     var cachePathExternal by SpState.boolean(KEY.CACHE_PATH_EXTERNAL.name, false)
