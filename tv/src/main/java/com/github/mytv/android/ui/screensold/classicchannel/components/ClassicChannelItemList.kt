@@ -476,17 +476,21 @@ private fun ClassicChannelItem(
         // Tabular channel number (支持在「最近观看」等合成列表中通过 catalog 补齐真实频道号)
         val displayChannelNo = channelNoOverride
             ?: channel.no.takeIf { channel.index >= 0 && it.isNotBlank() && it != "00" }
-        if (Configs.uiClassicShowChannelNo && !displayChannelNo.isNullOrBlank()) {
-            Text(
-                text = displayChannelNo,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    fontFeatureSettings = "tnum",
-                ),
-                color = if (isSelected) NeuPalette.Accent else NeuPalette.TertiaryLabel,
-                maxLines = 1,
-                modifier = Modifier.width(22.dp),
-            )
+        if (Configs.uiClassicShowChannelNo) {
+            if (!displayChannelNo.isNullOrBlank()) {
+                Text(
+                    text = displayChannelNo,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = if (isSelected) NeuPalette.Accent else NeuPalette.TertiaryLabel,
+                    maxLines = 1,
+                    modifier = Modifier.width(22.dp),
+                )
+            } else {
+                Spacer(modifier = Modifier.width(22.dp))
+            }
         }
 
         // Crisp dark-slate rounded badge so both white & colorful TV logos read clearly on porcelain

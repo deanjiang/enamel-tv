@@ -37,16 +37,16 @@ object Constants {
 
     val BUILT_IN_REGIONS: List<BuiltInRegion> = listOf(
         BuiltInRegion(
-            id = "cn",
-            name = "中国大陆",
-            subtitle = "中国大陆网络出口 · 124 个频道 / 523 条线路",
-            assetUrl = "asset://cn_iptv.m3u",
-        ),
-        BuiltInRegion(
             id = "hk",
             name = "香港",
             subtitle = "香港网络出口 · 130 个频道 / 576 条线路",
             assetUrl = "asset://hk_iptv.m3u",
+        ),
+        BuiltInRegion(
+            id = "cn",
+            name = "中国大陆",
+            subtitle = "中国大陆网络出口 · 124 个频道 / 523 条线路",
+            assetUrl = "asset://cn_iptv.m3u",
         ),
     )
 
