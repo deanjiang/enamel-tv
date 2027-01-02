@@ -37,6 +37,8 @@ data class UrlPerfStatsEntity(
     val lastProbedAtMs: Long = 0L,
     val lastPlayedAtMs: Long = 0L,
     val lastError: String? = null,
+    val videoWidth: Int = 0,
+    val videoHeight: Int = 0,
     /** 综合播放质量分（0..100），仅由性能决定，不受久未扫描影响 */
     val qualityScore: Double = DEFAULT_UNPROBED_SCORE,
 ) {

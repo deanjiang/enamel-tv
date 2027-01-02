@@ -17,6 +17,8 @@ data class UrlProbeResult(
     val latencyMs: Long? = null,
     val speedKbps: Double? = null,
     val bytesRead: Long = 0L,
+    val videoWidth: Int? = null,
+    val videoHeight: Int? = null,
     val error: String? = null,
 )
 
@@ -161,6 +163,8 @@ object UrlStreamProber {
         headers: Map<String, String>,
         timeoutMs: Long,
         depth: Int,
+        knownWidth: Int? = null,
+        knownHeight: Int? = null,
     ): UrlProbeResult {
         if (!playlistText.contains("#EXTM3U")) {
             return UrlProbeResult(success = false, latencyMs = initialTtfbMs, error = "invalid_m3u8")
@@ -169,9 +173,9 @@ object UrlStreamProber {
 
         // Master playlist：优先挑最高 BANDWIDTH 的变体流（贴合高码率画质优先原则）
         if (depth < 2 && lines.any { it.startsWith("#EXT-X-STREAM-INF") }) {
-            val bestVariant = pickHighestBandwidthVariant(lines, baseUrl)
+            val bestVariant = pickHighestBandwidthVariantWithRes(lines, baseUrl)
                 ?: return UrlProbeResult(success = false, latencyMs = initialTtfbMs, error = "no_variant")
-            val variantReq = buildRequest(bestVariant, headers)
+            val variantReq = buildRequest(bestVariant.url, headers)
             val call = sharedOkHttpClient.newCall(variantReq)
             call.timeout().timeout(timeoutMs, TimeUnit.MILLISECONDS)
             val t0 = System.nanoTime()
@@ -184,7 +188,11 @@ object UrlStreamProber {
                 val subText = readBoundedText(resp.body.byteStream(), PLAYLIST_MAX_BYTES)
                 val subBase = resp.request.url.toString()
                 call.cancel()
-                return probeHlsContent(subText, subBase, initialTtfbMs + dt, headers, timeoutMs, depth + 1)
+                return probeHlsContent(
+                    subText, subBase, initialTtfbMs + dt, headers, timeoutMs, depth + 1,
+                    knownWidth = bestVariant.width ?: knownWidth,
+                    knownHeight = bestVariant.height ?: knownHeight,
+                )
             }
         }
 
@@ -236,6 +244,8 @@ object UrlStreamProber {
                 latencyMs = totalTtfbMs,
                 speedKbps = speedKbps,
                 bytesRead = bytesRead,
+                videoWidth = knownWidth,
+                videoHeight = knownHeight,
             )
         }
     }
@@ -332,24 +342,36 @@ object UrlStreamProber {
         return out.toString(Charsets.UTF_8.name())
     }
 
-    internal fun pickHighestBandwidthVariant(lines: List<String>, baseUrl: String): String? {
+    internal data class VariantPick(val url: String, val width: Int? = null, val height: Int? = null)
+
+    internal fun pickHighestBandwidthVariant(lines: List<String>, baseUrl: String): String? =
+        pickHighestBandwidthVariantWithRes(lines, baseUrl)?.url
+
+    internal fun pickHighestBandwidthVariantWithRes(lines: List<String>, baseUrl: String): VariantPick? {
         var bestBw = -1L
-        var bestUrl: String? = null
+        var bestPick: VariantPick? = null
         var pendingBw: Long? = null
+        var pendingW: Int? = null
+        var pendingH: Int? = null
         for (line in lines) {
             if (line.startsWith("#EXT-X-STREAM-INF")) {
                 val match = Regex("BANDWIDTH=(\\d+)").find(line)
                 pendingBw = match?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+                val resMatch = Regex("RESOLUTION=(\\d+)x(\\d+)").find(line)
+                pendingW = resMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
+                pendingH = resMatch?.groupValues?.getOrNull(2)?.toIntOrNull()
             } else if (!line.startsWith("#") && pendingBw != null) {
                 val resolved = resolveUrl(baseUrl, line)
                 if (resolved != null && pendingBw >= bestBw) {
                     bestBw = pendingBw
-                    bestUrl = resolved
+                    bestPick = VariantPick(resolved, pendingW, pendingH)
                 }
                 pendingBw = null
+                pendingW = null
+                pendingH = null
             }
         }
-        return bestUrl
+        return bestPick
     }
 
     internal fun pickLatestMediaSegment(lines: List<String>, baseUrl: String): String? {

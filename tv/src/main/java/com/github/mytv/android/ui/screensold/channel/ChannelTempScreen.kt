@@ -213,11 +213,8 @@ internal fun ChannelTempHudContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(NeuPalette.Accent)
+                    com.github.mytv.android.ui.screensold.classicchannel.components.ChannelQualityDot(
+                        lineList = channel.lineList,
                     )
                     Text(
                         text = if (isInTimeShift) "回看" else "LIVE",

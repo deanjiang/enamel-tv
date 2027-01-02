@@ -174,13 +174,29 @@ object UrlQualityScorer {
         ).p90Upper().coerceAtLeast(0.0)
     }
 
-    fun score(entity: UrlPerfStatsEntity?): Double {
-        if (entity == null) return UNPROBED_SCORE
-        val hasAnySample = entity.latencyLogWSum > 1e-9 ||
+    fun hasAnySample(entity: UrlPerfStatsEntity?): Boolean {
+        if (entity == null) return false
+        return entity.latencyLogWSum > 1e-9 ||
             entity.speedWSum > 1e-9 ||
             entity.stutterWSum > 1e-9 ||
             entity.availWSum > 1e-9
-        if (!hasAnySample) return UNPROBED_SCORE
+    }
+
+    /**
+     * 分辨率评分（0..1）：
+     * 电视屏显为 HD/1080p，达到 1080p 即给满分 1.0，更高分辨率（4K/8K）不再额外加分。
+     */
+    fun resolutionScore(videoHeight: Int): Double = when {
+        videoHeight >= 1080 -> 1.0
+        videoHeight >= 720 -> 0.80
+        videoHeight >= 480 -> 0.50
+        videoHeight > 0 -> 0.25
+        else -> 0.70
+    }
+
+    fun score(entity: UrlPerfStatsEntity?): Double {
+        if (entity == null) return UNPROBED_SCORE
+        if (!hasAnySample(entity)) return UNPROBED_SCORE
 
         // 连续失败 >= 3 次直接触发熔断垫底，避免换台浪费等待时间
         if (entity.consecutiveFailures >= CIRCUIT_BREAKER_FAILURES) {
@@ -223,8 +239,9 @@ object UrlQualityScorer {
                 // 尚无实播卡顿记录时给偏乐观中性分，等实播逐步校准
                 0.85
             }
-            // 高码率画质优先：速度/码率 40% + 卡顿稳定 35% + 首包时延 25%
-            0.40 * sSpeed + 0.35 * sStutter + 0.25 * sLatency
+            val sRes = resolutionScore(entity.videoHeight)
+            // 速度/码率 32% + 卡顿稳定 30% + 首包时延 23% + 分辨率(1080p封顶) 15%
+            0.32 * sSpeed + 0.30 * sStutter + 0.23 * sLatency + 0.15 * sRes
         }
 
         // 单次偶发失败做轻度惩罚但不熔断
@@ -252,9 +269,14 @@ object UrlQualityScorer {
         isProbe: Boolean = false,
         isPlayback: Boolean = false,
         errorMessage: String? = null,
+        videoWidth: Int? = null,
+        videoHeight: Int? = null,
     ): UrlPerfStatsEntity {
         val base = existing ?: UrlPerfStatsEntity(url = url, urlType = urlType)
         var next = base.copy(urlType = urlType)
+        if (videoWidth != null && videoWidth > 0 && videoHeight != null && videoHeight > 0) {
+            next = next.copy(videoWidth = videoWidth, videoHeight = videoHeight)
+        }
 
         if (latencyMs != null && latencyMs > 0L) {
             val logLat = ln(latencyMs.coerceIn(5L, 60_000L).toDouble())

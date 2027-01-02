@@ -26,7 +26,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.border
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextOverflow
@@ -552,6 +554,8 @@ private fun ClassicChannelItem(
         if (isSelected) {
             PlayingIndicator(color = NeuPalette.Accent)
         }
+
+        ChannelQualityDot(lineList = channel.lineList)
     }
 }
 
@@ -560,6 +564,32 @@ private fun ClassicChannelItem(
  * 但只有一个渲染节点、一条已播矩形绘制——面板里每行都挂一条，M3 指示器的
  * 轨道绘制/语义节点/指示器开销按行数放大，不值得。
  */
+@Composable
+internal fun ChannelQualityDot(
+    lineList: List<com.github.mytv.core.data.entities.channel.ChannelLine>,
+    modifier: Modifier = Modifier,
+) {
+    val qualityTier = remember(lineList) {
+        if (com.github.mytv.core.data.stores.AppStores.initialized) {
+            com.github.mytv.core.data.stores.AppStores.perfStats.getChannelQualityTier(lineList)
+        } else {
+            com.github.mytv.core.data.perf.PerfStatsRepository.ChannelQualityTier.UNPROBED
+        }
+    }
+    val dotColor = when (qualityTier) {
+        com.github.mytv.core.data.perf.PerfStatsRepository.ChannelQualityTier.GOOD -> Color(0xFF4CAF6A)
+        com.github.mytv.core.data.perf.PerfStatsRepository.ChannelQualityTier.POOR -> Color(0xFFA94442)
+        com.github.mytv.core.data.perf.PerfStatsRepository.ChannelQualityTier.FAIR -> Color(0xFFE5D5A6)
+        com.github.mytv.core.data.perf.PerfStatsRepository.ChannelQualityTier.UNPROBED -> Color(0xFFB8C0CC)
+    }
+    val dotModifier = if (qualityTier == com.github.mytv.core.data.perf.PerfStatsRepository.ChannelQualityTier.FAIR) {
+        modifier.size(6.5.dp).clip(CircleShape).background(dotColor).border(0.5.dp, Color(0xFFD0BC86), CircleShape)
+    } else {
+        modifier.size(6.5.dp).clip(CircleShape).background(dotColor)
+    }
+    Box(modifier = dotModifier)
+}
+
 @Composable
 private fun EpgProgressLine(
     progress: Float,

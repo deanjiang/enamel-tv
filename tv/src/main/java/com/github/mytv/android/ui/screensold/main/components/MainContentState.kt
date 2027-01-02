@@ -349,10 +349,13 @@ class MainContentState(
             if (stabDeltaMs >= 25_000L) {
                 val stutterSecPerMin = (telemetryAccumulatedRebufferMs / 1000.0) / (stabDeltaMs / 60_000.0)
                 val bitrateKbps = videoPlayerState.realtimeBitrate?.takeIf { it > 0 }?.let { it / 1000.0 }
+                val vMeta = videoPlayerState.metadata.video
                 AppStores.perfStats.recordPlaybackStabilityAsync(
                     url = url,
                     stutterSecPerMin = stutterSecPerMin,
                     bitrateKbps = bitrateKbps,
+                    videoWidth = vMeta?.width,
+                    videoHeight = vMeta?.height,
                 )
                 telemetryAccumulatedRebufferMs = 0L
                 telemetryStabilityCursorElapsedMs = nowElapsed

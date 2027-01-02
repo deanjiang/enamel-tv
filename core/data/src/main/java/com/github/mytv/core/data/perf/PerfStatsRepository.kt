@@ -64,8 +64,33 @@ class PerfStatsRepository(
 
     fun getAllChannelWatchStatsCached(): List<ChannelWatchStatsEntity> = watchStatsCache.values.toList()
 
+    enum class ChannelQualityTier { UNPROBED, GOOD, FAIR, POOR }
+
     fun scoreOf(url: String): Double =
         urlStatsCache[url]?.qualityScore ?: UrlQualityScorer.UNPROBED_SCORE
+
+    /**
+     * 频道列表右侧指示点分级：取该频道所有已探测线路中的最高分。
+     * - 无任何探测/实播样本 -> UNPROBED（灰色）
+     * - 最高分 >= 68 -> GOOD（绿色）
+     * - 最高分 < 35 -> POOR（暗红色）
+     * - 其余 -> FAIR（淡米黄色）
+     */
+    fun getChannelQualityTier(lineList: List<ChannelLine>): ChannelQualityTier {
+        var bestScore: Double? = null
+        for (line in lineList) {
+            val stat = urlStatsCache[line.url] ?: continue
+            if (!UrlQualityScorer.hasAnySample(stat)) continue
+            val s = stat.qualityScore
+            if (bestScore == null || s > bestScore) bestScore = s
+        }
+        val best = bestScore ?: return ChannelQualityTier.UNPROBED
+        return when {
+            best >= 68.0 -> ChannelQualityTier.GOOD
+            best < 35.0 -> ChannelQualityTier.POOR
+            else -> ChannelQualityTier.FAIR
+        }
+    }
 
     fun isUnusableForUser(url: String): Boolean =
         UrlQualityScorer.isUnusableForUser(urlStatsCache[url])
@@ -189,11 +214,13 @@ class PerfStatsRepository(
         }
     }
 
-    /** 实播阶段性稳定性统计：记录每分钟卡顿秒数及实测码率（kbps） */
+    /** 实播阶段性稳定性统计：记录每分钟卡顿秒数、实测码率（kbps）与实播分辨率 */
     fun recordPlaybackStabilityAsync(
         url: String,
         stutterSecPerMin: Double,
         bitrateKbps: Double? = null,
+        videoWidth: Int? = null,
+        videoHeight: Int? = null,
         nowMs: Long = System.currentTimeMillis(),
     ) {
         if (url.isBlank()) return
@@ -205,6 +232,8 @@ class PerfStatsRepository(
                 speedKbps = bitrateKbps?.takeIf { it in 50.0..50_000.0 },
                 stutterSecPerMin = stutterSecPerMin.coerceAtLeast(0.0),
                 isPlayback = true,
+                videoWidth = videoWidth,
+                videoHeight = videoHeight,
             )
         }
     }
@@ -267,6 +296,8 @@ class PerfStatsRepository(
         success = result.success,
         isProbe = true,
         errorMessage = result.error,
+        videoWidth = result.videoWidth,
+        videoHeight = result.videoHeight,
     )
 
     private suspend fun updateUrlStatLocked(
@@ -280,6 +311,8 @@ class PerfStatsRepository(
         isProbe: Boolean = false,
         isPlayback: Boolean = false,
         errorMessage: String? = null,
+        videoWidth: Int? = null,
+        videoHeight: Int? = null,
     ): UrlPerfStatsEntity? = writeMutex.withLock {
         runCatching {
             val prev = dao.getUrlPerfStat(url) ?: urlStatsCache[url]
@@ -295,6 +328,8 @@ class PerfStatsRepository(
                 isProbe = isProbe,
                 isPlayback = isPlayback,
                 errorMessage = errorMessage,
+                videoWidth = videoWidth,
+                videoHeight = videoHeight,
             )
             dao.upsertUrlPerfStat(updated)
             urlStatsCache[url] = updated

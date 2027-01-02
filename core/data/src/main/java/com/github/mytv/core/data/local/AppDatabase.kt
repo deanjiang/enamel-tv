@@ -35,7 +35,7 @@ import com.github.mytv.core.data.local.entities.UrlPerfStatsEntity
         ChannelWatchStatsEntity::class,
         UrlPerfStatsEntity::class,
     ],
-    version = 3,
+    version = 4,
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
@@ -94,6 +94,13 @@ abstract class AppDatabase : RoomDatabase() {
                     )
                     """.trimIndent()
                 )
+            }
+        }
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE url_perf_stats ADD COLUMN videoWidth INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE url_perf_stats ADD COLUMN videoHeight INTEGER NOT NULL DEFAULT 0")
             }
         }
     }
