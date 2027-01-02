@@ -74,7 +74,6 @@ class MainActivity : AppCompatActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         OrientationPolicy.apply(this)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         intent?.data?.let { log.i("Launched with data: $it") }
 
         // 启动器/桌面组件深链：找到频道，写 SP，立刻启动 PlayerActivity。
@@ -159,6 +158,11 @@ class MainActivity : AppCompatActivity() {
             startupLaunchEvaluated = true
             startStartupPlayerIfNeeded()
         }
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        com.github.mytv.android.ui.utils.IdlePlaybackSleepGuard.recordUserInput()
     }
 
     override fun onNewIntent(intent: Intent) {

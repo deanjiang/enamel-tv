@@ -95,7 +95,6 @@ class PlayerActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         orientationController = PlayerOrientationController(this) { landscapeOverrideState.value = it }
         OrientationPolicy.apply(this)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowCompat.getInsetsController(window, window.decorView).let { controller ->
@@ -190,6 +189,11 @@ class PlayerActivity : AppCompatActivity() {
                 intent.removeExtra(EXTRA_AIRPLAY_COMMAND)
                 PlayerCommand.fromWire(raw)?.let { PlayerCommandBridge.dispatch(it) }
             }
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        com.github.mytv.android.ui.utils.IdlePlaybackSleepGuard.recordUserInput()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {

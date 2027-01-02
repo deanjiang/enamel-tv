@@ -17,7 +17,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import com.github.mytv.android.ui.utils.IdlePlaybackSleepGuard
 import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -247,6 +249,29 @@ fun MainContent(
     // 离开时记下全局值，回来发现变了就按当前线路重新套一次；会话值一变，播放器状态随之重建并重新起播。
     // 只比较「离开前后」，不干扰播放页里直接改会话值的快捷操作。
     val lifecycleOwner = LocalLifecycleOwner.current
+    val hostActivity = LocalContext.current as? android.app.Activity
+    val sameChannelStartedElapsedMs = remember(mainContentState.currentChannel) {
+        android.os.SystemClock.elapsedRealtime()
+    }
+    val isActivelyPlaying =
+        (videoPlayerState.isPlaying || videoPlayerState.isBuffering) && videoPlayerState.error == null
+    LaunchedEffect(mainContentState.currentChannel, isActivelyPlaying) {
+        if (!isActivelyPlaying) return@LaunchedEffect
+        while (true) {
+            val anchor = maxOf(IdlePlaybackSleepGuard.lastUserInputElapsedMs, sameChannelStartedElapsedMs)
+            if (android.os.SystemClock.elapsedRealtime() - anchor >= IdlePlaybackSleepGuard.IDLE_LIMIT_MS) {
+                IdlePlaybackSleepGuard.idleSleepWarningActive = true
+            }
+            kotlinx.coroutines.delay(30_000L)
+        }
+    }
+    val shouldKeepScreenOn = isActivelyPlaying && !IdlePlaybackSleepGuard.idleSleepWarningActive
+    LaunchedEffect(shouldKeepScreenOn, hostActivity) {
+        IdlePlaybackSleepGuard.applyKeepScreenOn(hostActivity, shouldKeepScreenOn)
+    }
+    DisposableEffect(hostActivity) {
+        onDispose { IdlePlaybackSleepGuard.applyKeepScreenOn(hostActivity, false) }
+    }
     DisposableEffect(lifecycleOwner, mainContentState) {
         var pausedPlayerSettings: List<Any>? = null
         var pausedDisplayMode: VideoPlayerDisplayMode? = null
@@ -1815,6 +1840,29 @@ fun MainContent(
                 isPortraitPanes = isPortraitPanes,
                 paneLayoutState = paneLayoutState,
             )
+        }
+
+        if (IdlePlaybackSleepGuard.idleSleepWarningActive) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 36.dp)
+                        .background(
+                            color = Color(0xEBF4F6FA),
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                        )
+                        .padding(horizontal = 24.dp, vertical = 14.dp),
+                ) {
+                    androidx.compose.material3.Text(
+                        text = "已连续播放同一频道超过 12 小时且无操作，即将自动息屏；按任意键继续观看",
+                        color = Color(0xFF1F2430),
+                        style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
+                    )
+                }
+            }
         }
     }
 }
