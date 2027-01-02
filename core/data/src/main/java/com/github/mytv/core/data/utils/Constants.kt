@@ -4,6 +4,7 @@ import com.github.mytv.core.data.entities.epgsource.EpgSource
 import com.github.mytv.core.data.entities.epgsource.EpgSourceList
 import com.github.mytv.core.data.entities.iptvsource.IptvSource
 import com.github.mytv.core.data.entities.iptvsource.IptvSourceList
+import java.util.Locale
 
 /**
  * 常量
@@ -36,12 +37,26 @@ object Constants {
 
     val BUILT_IN_REGIONS: List<BuiltInRegion> = listOf(
         BuiltInRegion(
+            id = "cn",
+            name = "中国大陆",
+            subtitle = "中国大陆网络出口 · 124 个频道 / 523 条线路",
+            assetUrl = "asset://cn_iptv.m3u",
+        ),
+        BuiltInRegion(
             id = "hk",
             name = "香港",
-            subtitle = "香港网络出口 · 83 个频道 / 152 条线路",
+            subtitle = "香港网络出口 · 130 个频道 / 576 条线路",
             assetUrl = "asset://hk_iptv.m3u",
         ),
     )
+
+    /**
+     * 根据系统/电视区域设置选择默认电视源：中国大陆（CN）优先使用大陆源，其余地区统一使用香港源。
+     */
+    fun defaultRegionIndex(locale: Locale = Locale.getDefault()): Int {
+        val targetId = if (locale.country.equals("CN", ignoreCase = true)) "cn" else "hk"
+        return BUILT_IN_REGIONS.indexOfFirst { it.id == targetId }.takeIf { it >= 0 } ?: 0
+    }
 
     /**
      * 订阅源

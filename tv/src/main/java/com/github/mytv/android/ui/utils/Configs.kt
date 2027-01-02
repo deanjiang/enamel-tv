@@ -793,7 +793,7 @@ object Configs {
 
     /** ==================== 订阅源 ==================== */
     /** 当前订阅源 */
-    var iptvSourceCurrentIdx by SpState.int(KEY.IPTV_SOURCE_CURRENT_IDX.name, 0)
+    var iptvSourceCurrentIdx by SpState.int(KEY.IPTV_SOURCE_CURRENT_IDX.name, Constants.defaultRegionIndex())
 
     /** 当前订阅源 */
     var iptvSourceCurrent: IptvSource
@@ -831,9 +831,13 @@ object Configs {
             val cached = iptvSourceListCached
             if (cached != null && raw == iptvSourceListCachedRaw) return cached
             val parsed = Globals.json.decodeFromString<IptvSourceList>(raw)
-            iptvSourceListCached = parsed
+            // 兼容老版本升级：把新增的内置区域源（如中国大陆）自动补齐到已保存列表中
+            val existingUrls = parsed.map { it.url.lowercase() }.toSet()
+            val missingBuiltIns = Constants.IPTV_SOURCE_LIST.filter { it.url.lowercase() !in existingUrls }
+            val merged = if (missingBuiltIns.isEmpty()) parsed else IptvSourceList(parsed + missingBuiltIns)
+            iptvSourceListCached = merged
             iptvSourceListCachedRaw = raw
-            return parsed
+            return merged
         }
         set(value) {
             // 按身份(name+url)在新列表中找回当前源；找不到保留原索引(收敛到合法范围)，绝不写入 -1
