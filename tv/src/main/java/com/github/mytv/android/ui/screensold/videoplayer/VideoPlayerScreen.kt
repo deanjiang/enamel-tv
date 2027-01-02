@@ -285,7 +285,8 @@ fun VideoPlayerScreen(
                             subtitleView.setUserDefaultStyle()
                             subtitleView.setUserDefaultTextSize()
                         } else {
-                            subtitleView.setFixedTextSize(TypedValue.COMPLEX_UNIT_DIP, subtitleStyle.textSize)
+                            // 70f 对应设置里的 100% 字号基准，换算为 TV 上舒适的 26dp（原 70dp=140px 过大）
+                            subtitleView.setFixedTextSize(TypedValue.COMPLEX_UNIT_DIP, subtitleStyle.textSize * (26f / 70f))
                             subtitleView.setStyle(subtitleStyle.style)
                         }
                         subtitleView.setApplyEmbeddedStyles(subtitleStyle.isApplyEmbeddedStyles)
@@ -337,7 +338,8 @@ fun VideoPlayerScreen(
                             subtitleView.setUserDefaultStyle()
                             subtitleView.setUserDefaultTextSize()
                         } else {
-                            subtitleView.setFixedTextSize(TypedValue.COMPLEX_UNIT_DIP, subtitleStyle.textSize)
+                            // 70f 对应设置里的 100% 字号基准，换算为 TV 上舒适的 26dp（原 70dp=140px 过大）
+                            subtitleView.setFixedTextSize(TypedValue.COMPLEX_UNIT_DIP, subtitleStyle.textSize * (26f / 70f))
                             subtitleView.setStyle(subtitleStyle.style)
                         }
                         subtitleView.setApplyEmbeddedStyles(subtitleStyle.isApplyEmbeddedStyles)

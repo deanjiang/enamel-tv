@@ -357,7 +357,7 @@ private fun SubtitlePreview(
                 } else {
                     subtitleView.setStyle(style.style)
                     if (textScale > 0f) {
-                        subtitleView.setFixedTextSize(TypedValue.COMPLEX_UNIT_DIP, style.textSize * textScale)
+                        subtitleView.setFixedTextSize(TypedValue.COMPLEX_UNIT_DIP, style.textSize * (26f / 70f) * textScale)
                     }
                     subtitleView.setBottomPaddingFraction(style.bottomPaddingFraction)
                 }
