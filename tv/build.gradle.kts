@@ -51,7 +51,7 @@ android {
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        val resolvedVersionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 315
+        val resolvedVersionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 316
         versionCode = resolvedVersionCode
         versionName = "3.0.0.$resolvedVersionCode"
         vectorDrawables {
