@@ -381,7 +381,10 @@ fun ClassicChannelScreen(
     }
     val showPoorQuality = Configs.uiShowPoorQualityChannels
     val showUnprobed = Configs.uiShowUnprobedChannels
+    val currentChannelName = currentChannel.name
     fun isChannelVisibleByQuality(channel: Channel): Boolean {
+        // 当前正在播放的频道始终保留在列表中，避免因质量过滤导致打开面板时找不到自身而焦点跳回顶部
+        if (channel.name == currentChannelName) return true
         if (showPoorQuality && showUnprobed) return true
         if (!com.github.mytv.core.data.stores.AppStores.initialized) return true
         return when (com.github.mytv.core.data.stores.AppStores.perfStats.getChannelQualityTier(channel.lineList)) {
@@ -395,7 +398,7 @@ fun ClassicChannelScreen(
     // 保证遥控器上键永远递增频道号、下键永远递减频道号，且与左侧分组方向完全一致。
     // 同时维护「分组 -> 该组最小编号频道的显示索引」与「显示索引 -> 所属分组」的 O(1) 双向映射。
     // 过滤低质量/未扫描频道时，严格保留原始 unfilteredIndex 对应的频道号，不重排编号。
-    val flattenedCatalog = remember(realGroups, encryptedGroups, showPoorQuality, showUnprobed) {
+    val flattenedCatalog = remember(realGroups, encryptedGroups, showPoorQuality, showUnprobed, currentChannelName) {
         val naturalChannels = ArrayList<Channel>()
         val naturalIndexToGroup = ArrayList<ChannelGroup>()
         val groupNaturalFirstIndex = HashMap<ChannelGroup, Int>()
