@@ -275,6 +275,22 @@ fun MainContent(
     LaunchedEffect(shouldKeepScreenOn, hostActivity) {
         IdlePlaybackSleepGuard.applyKeepScreenOn(hostActivity, shouldKeepScreenOn)
     }
+    LaunchedEffect(IdlePlaybackSleepGuard.idleSleepWarningActive, hostActivity) {
+        if (!IdlePlaybackSleepGuard.idleSleepWarningActive) return@LaunchedEffect
+        kotlinx.coroutines.delay(15_000L)
+        if (IdlePlaybackSleepGuard.idleSleepWarningActive) {
+            IdlePlaybackSleepGuard.idleSleepWarningActive = false
+            videoPlayerState.stop()
+            hostActivity?.let { activity ->
+                val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_HOME)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                runCatching { activity.startActivity(homeIntent) }
+                activity.finishAffinity()
+            }
+        }
+    }
     DisposableEffect(hostActivity) {
         onDispose { IdlePlaybackSleepGuard.applyKeepScreenOn(hostActivity, false) }
     }
