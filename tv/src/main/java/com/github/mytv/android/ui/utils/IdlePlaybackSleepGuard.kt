@@ -1,7 +1,9 @@
 package com.github.mytv.android.ui.utils
 
 import android.app.Activity
+import android.content.Context
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -22,6 +24,18 @@ object IdlePlaybackSleepGuard {
         minutes <= 0 -> "关闭"
         minutes >= 60 && minutes % 60 == 0 -> "${minutes / 60} 小时"
         else -> "$minutes 分钟"
+    }
+
+    /** 读取系统屏保超时（小米为 screen_saver_timeout，通常 4 分钟），未配置时兜底 5 分钟。 */
+    fun systemScreensaverIdleLimitMs(context: Context): Long {
+        val sysSaver = runCatching {
+            Settings.System.getLong(context.contentResolver, "screen_saver_timeout")
+        }.getOrNull()?.takeIf { it > 0L }
+        if (sysSaver != null) return sysSaver
+        val screenOff = runCatching {
+            Settings.System.getLong(context.contentResolver, Settings.System.SCREEN_OFF_TIMEOUT)
+        }.getOrNull()?.takeIf { it in 1L until 24L * 60L * 60L * 1000L }
+        return screenOff?.coerceAtMost(5L * 60L * 1000L) ?: (5L * 60L * 1000L)
     }
 
     var lastUserInputElapsedMs by mutableLongStateOf(SystemClock.elapsedRealtime())

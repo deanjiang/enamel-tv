@@ -257,8 +257,29 @@ fun MainContent(
     val isActivelyPlaying =
         (videoPlayerState.isPlaying || videoPlayerState.isBuffering) && videoPlayerState.error == null
     val idleSleepMinutes = Configs.playbackIdleSleepMinutes
-    LaunchedEffect(mainContentState.currentChannel, isActivelyPlaying, idleSleepMinutes) {
-        if (!isActivelyPlaying || idleSleepMinutes <= 0) {
+    LaunchedEffect(mainContentState.currentChannel, isActivelyPlaying, idleSleepMinutes, hostActivity) {
+        if (!isActivelyPlaying) {
+            IdlePlaybackSleepGuard.idleSleepWarningActive = false
+            val inactiveSince = android.os.SystemClock.elapsedRealtime()
+            val context = hostActivity ?: return@LaunchedEffect
+            val limitMs = IdlePlaybackSleepGuard.systemScreensaverIdleLimitMs(context)
+            while (true) {
+                val anchor = maxOf(IdlePlaybackSleepGuard.lastUserInputElapsedMs, inactiveSince)
+                if (android.os.SystemClock.elapsedRealtime() - anchor >= limitMs) {
+                    videoPlayerState.stop()
+                    val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+                        addCategory(Intent.CATEGORY_HOME)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    runCatching { context.startActivity(homeIntent) }
+                    context.finishAffinity()
+                    break
+                }
+                kotlinx.coroutines.delay(5_000L)
+            }
+            return@LaunchedEffect
+        }
+        if (idleSleepMinutes <= 0) {
             IdlePlaybackSleepGuard.idleSleepWarningActive = false
             return@LaunchedEffect
         }
