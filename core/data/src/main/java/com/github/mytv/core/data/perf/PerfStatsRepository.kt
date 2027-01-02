@@ -32,6 +32,8 @@ class PerfStatsRepository(
 
     private val urlStatsCache = ConcurrentHashMap<String, UrlPerfStatsEntity>()
     private val watchStatsCache = ConcurrentHashMap<String, ChannelWatchStatsEntity>()
+    private val _urlScoreUpdates = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 32)
+    val urlScoreUpdates: kotlinx.coroutines.flow.SharedFlow<String> = _urlScoreUpdates
 
     @Volatile
     private var loadedOnce = false
@@ -138,6 +140,34 @@ class PerfStatsRepository(
             val cmp = scoreB.compareTo(scoreA)
             if (cmp != 0) cmp else a.compareTo(b)
         }
+    }
+
+    /**
+     * 若当前频道中存在评分明显高于当前线路（>= [minScoreDelta]，默认 5 分）的已探测备选线路，
+     * 返回最优备选线路索引；否则返回 null，避免分数接近时来回抖动切换。
+     */
+    fun findBetterLineIndexIfSignificantlyHigher(
+        lineList: List<ChannelLine>,
+        currentLineIdx: Int,
+        disabledUrlList: Set<String>,
+        playableUrlList: Set<String>,
+        playableHostList: Set<String>,
+        minScoreDelta: Double = 5.0,
+        excludeUrl: String? = null,
+    ): Int? {
+        if (lineList.size <= 1 || currentLineIdx !in lineList.indices) return null
+        val ranked = usableLineIndicesForUser(lineList, disabledUrlList, playableUrlList, playableHostList)
+        val bestIdx = ranked.firstOrNull { idx ->
+            idx != currentLineIdx && lineList[idx].url != excludeUrl
+        } ?: return null
+
+        val bestStat = urlStatsCache[lineList[bestIdx].url] ?: return null
+        if (!UrlQualityScorer.hasAnySample(bestStat)) return null
+        val curUrl = lineList[currentLineIdx].url
+        val curScore = urlStatsCache[curUrl]?.qualityScore
+            ?: fallbackPriorScore(curUrl, playableUrlList, playableHostList)
+
+        return if (bestStat.qualityScore - curScore >= minScoreDelta) bestIdx else null
     }
 
     private fun fallbackPriorScore(
@@ -333,6 +363,7 @@ class PerfStatsRepository(
             )
             dao.upsertUrlPerfStat(updated)
             urlStatsCache[url] = updated
+            _urlScoreUpdates.tryEmit(url)
             updated
         }.onFailure {
             log.w("写入 URL 性能统计失败: $url", it)

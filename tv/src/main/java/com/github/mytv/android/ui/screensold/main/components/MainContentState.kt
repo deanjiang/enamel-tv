@@ -723,10 +723,17 @@ class MainContentState(
             }
             interruptReloadAttempts++
             lastInterruptReloadAtMs = now
-            // 若同线路已反复中断/短循环，优先切到下一条健康线路而非死循环重播当前线路
+            // 若同线路已反复中断/短循环，优先切到下一条健康线路；若没有其他可用线路则直接报错停止死循环
             val nextLineIdx = if (interruptReloadAttempts >= 2) {
                 triedLineIndicesForCurrentChannel.add(_currentChannelLineIdx)
-                findNextHealthyLineIndex(_currentChannel.lineList)
+                val candidate = findNextHealthyLineIndex(_currentChannel.lineList)
+                if (candidate == null) {
+                    log.w("单线路/无备选线路反复中断，直接报错（${_currentChannel.name}）")
+                    videoPlayerState.stop()
+                    videoPlayerState.triggerError("当前线路反复中断或循环，暂无其他可用线路")
+                    return@onInterrupt
+                }
+                candidate
             } else null
             changeCurrentChannel(
                 _currentChannel,
@@ -1427,6 +1434,39 @@ class MainContentState(
         return (if (pos >= 0) pos + 1 else 1) to usable.size
     }
 
+    private var lastAutoSwitchByScoreAtMs = 0L
+    private var lastManualLineSwitchAtMs = 0L
+
+    fun onUrlScoreUpdated(updatedUrl: String) {
+        if (_isZappingChannel || _currentPlaybackEpgProgramme != null) return
+        if (_isChannelScreenVisible || _isQuickOpScreenVisible || _isChannelLineScreenVisible) return
+        val lineList = _currentChannel.lineList
+        if (lineList.size <= 1 || lineList.none { it.url == updatedUrl }) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastAutoSwitchByScoreAtMs < 30_000L) return
+        if (now - lastManualLineSwitchAtMs < 60_000L) return
+        if (!AppStores.initialized) return
+
+        val betterIdx = AppStores.perfStats.findBetterLineIndexIfSignificantlyHigher(
+            lineList = lineList,
+            currentLineIdx = _currentChannelLineIdx,
+            disabledUrlList = settingsViewModel.iptvChannelLineDisabledUrlList,
+            playableUrlList = settingsViewModel.iptvChannelLinePlayableUrlList,
+            playableHostList = settingsViewModel.iptvChannelLinePlayableHostList,
+            minScoreDelta = 5.0,
+            excludeUrl = fusionSession?.audioLine?.url,
+        ) ?: return
+
+        lastAutoSwitchByScoreAtMs = now
+        log.i("评分变化自动切线（分差 >= 5 分）: ${_currentChannel.name} #${_currentChannelLineIdx + 1} -> #${betterIdx + 1}")
+        changeCurrentChannel(
+            _currentChannel,
+            betterIdx,
+            persistFusionLine = false,
+            fromAutoFailover = true,
+        )
+    }
+
     private fun changeCurrentChannelLine(step: Int) {
         val lineList = _currentChannel.lineList
         if (lineList.isEmpty()) return
@@ -1445,6 +1485,7 @@ class MainContentState(
         }
         val currentPos = usable.indexOf(_currentChannelLineIdx)
         val nextPos = if (currentPos < 0) 0 else (currentPos + step + usable.size) % usable.size
+        lastManualLineSwitchAtMs = android.os.SystemClock.elapsedRealtime()
         val targetIdx = usable[nextPos]
         if (targetIdx != _currentChannelLineIdx) {
             changeCurrentChannel(_currentChannel, targetIdx)
@@ -1974,6 +2015,13 @@ fun rememberMainContentState(
     // （连同跨会话复用的 Media3 播放器）
     val playerVolume = Configs.videoPlayerVolume
     LaunchedEffect(state, playerVolume) { state.fusionSession?.applyConfiguredVolume() }
+    LaunchedEffect(state) {
+        if (AppStores.initialized) {
+            AppStores.perfStats.urlScoreUpdates.collect { updatedUrl ->
+                state.onUrlScoreUpdated(updatedUrl)
+            }
+        }
+    }
     DisposableEffect(state) {
         onDispose { state.releaseFusionPlayers() }
     }
