@@ -84,6 +84,9 @@ object Configs {
         /** 上一次最新版本 */
         APP_LAST_LATEST_VERSION,
 
+        /** 上一次成功检查更新的时间戳 */
+        APP_UPDATE_LAST_CHECKED_AT,
+
         /** 缓存写入外部存储 */
         CACHE_PATH_EXTERNAL,
 
@@ -767,6 +770,9 @@ object Configs {
 
     /** 上一次最新版本 */
     var appLastLatestVersion by SpState.string(KEY.APP_LAST_LATEST_VERSION.name, "")
+
+    /** 上一次成功检查更新的时间戳 */
+    var appUpdateLastCheckedAt by SpState.long(KEY.APP_UPDATE_LAST_CHECKED_AT.name, 0L)
 
     /** 缓存写入外部存储 */
     var cachePathExternal by SpState.boolean(KEY.CACHE_PATH_EXTERNAL.name, false)

@@ -61,6 +61,7 @@ import com.github.mytv.android.ui.screen.settings.SettingsScreen
 import com.github.mytv.android.ui.screen.settings.SettingsSubCategories
 import com.github.mytv.android.ui.screen.settings.SettingsViewModel
 import com.github.mytv.android.ui.screen.settings.settingsVM
+import com.github.mytv.android.ui.screen.update.UpdateInstallEffect
 import com.github.mytv.android.ui.screen.update.UpdateScreen
 import com.github.mytv.android.ui.screen.update.UpdateViewModel
 import com.github.mytv.android.ui.screen.update.updateVM
@@ -253,7 +254,7 @@ fun MainScreen(
             if (!quiet) Snackbar.show("${context.getString(R.string.ui_channel_info_update_checking)}", leadingLoading = true, duration = 5000)
 
             delay(3000)
-            updateViewModel.checkUpdate(BuildConfig.VERSION_NAME, Configs.updateChannel)
+            updateViewModel.checkUpdate(BuildConfig.VERSION_NAME, Configs.updateChannel, force = !quiet)
 
             if (!quiet) {
                 if (updateViewModel.isUpdateAvailable) Snackbar.show("${context.getString(R.string.ui_channel_info_update_found)}v${updateViewModel.latestRelease.version}")
@@ -272,6 +273,17 @@ fun MainScreen(
             } else {
                 if (quiet) Snackbar.show("${context.getString(R.string.ui_channel_info_update_found)}v${updateViewModel.latestRelease.version}")
             }
+        }
+    }
+
+    UpdateInstallEffect(updateViewModel)
+
+    LaunchedEffect(uiState) {
+        if (uiState !is MainUiState.Ready) return@LaunchedEffect
+        delay(4_000)
+        while (true) {
+            updateViewModel.checkIfStale(maxAgeMs = UpdateViewModel.MAX_AGE_MS)
+            delay(UpdateViewModel.MAX_AGE_MS)
         }
     }
 

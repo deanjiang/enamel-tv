@@ -28,11 +28,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.github.mytv.android.BuildConfig
 import com.github.mytv.android.ui.neu.NeuPalette
 import com.github.mytv.android.ui.neu.neuCeramicRow
 import com.github.mytv.android.ui.neu.neuInset
 import com.github.mytv.android.ui.neu.neuPanel
 import com.github.mytv.android.ui.neu.neuRaised
+import com.github.mytv.android.ui.screen.update.UpdateViewModel
+import com.github.mytv.android.ui.screen.update.updateVM
 import com.github.mytv.android.ui.screensold.components.LocalCeramicSurface
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -1020,6 +1025,12 @@ private fun RegionSettingsColumnPanel(
     val regions = Constants.BUILT_IN_REGIONS
     val currentUrl = currentIptvSourceProvider().url
     val firstRegionRequester = remember { FocusRequester() }
+    val updateViewModel = updateVM
+    val coroutineScope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
+        updateViewModel.checkIfStale(maxAgeMs = UpdateViewModel.SETTINGS_MAX_AGE_MS)
+    }
 
     LaunchedEffect(shouldRequestFocus) {
         if (shouldRequestFocus) {
@@ -1042,6 +1053,7 @@ private fun RegionSettingsColumnPanel(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 6.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -1141,7 +1153,42 @@ private fun RegionSettingsColumnPanel(
                 onExitLeft = onExitLeft,
             )
 
-            Spacer(modifier = Modifier.weight(1f))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 6.dp, end = 6.dp, top = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "应用更新",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.5.sp,
+                    ),
+                    color = NeuPalette.SecondaryLabel,
+                )
+                Text(
+                    text = "当前 v${BuildConfig.VERSION_NAME}",
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                    color = NeuPalette.TertiaryLabel,
+                )
+            }
+
+            SettingsUpdateRow(
+                updateViewModel = updateViewModel,
+                onExitLeft = onExitLeft,
+                onClick = {
+                    if (updateViewModel.isUpdateAvailable) {
+                        coroutineScope.launch { updateViewModel.downloadAndUpdate() }
+                    } else {
+                        updateViewModel.checkIfStale(force = true)
+                    }
+                },
+            )
+
+            Spacer(modifier = Modifier.height(4.dp))
 
             Text(
                 text = "每个区域使用对应网络实测构建的专属 M3U 频道源，新增区域后可在此直接切换。",
@@ -1153,6 +1200,101 @@ private fun RegionSettingsColumnPanel(
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
             )
         }
+    }
+}
+
+@Composable
+private fun SettingsUpdateRow(
+    updateViewModel: UpdateViewModel,
+    onExitLeft: () -> Unit,
+    onClick: () -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    var isFocused by remember { mutableStateOf(false) }
+    val hasUpdate = updateViewModel.isUpdateAvailable
+    val isChecking = updateViewModel.isChecking
+    val isUpdating = updateViewModel.isUpdating
+    val failed = updateViewModel.lastCheckFailed
+    val latestVer = updateViewModel.latestRelease.version
+
+    val title = when {
+        isUpdating -> "正在下载更新..."
+        hasUpdate -> "发现新版本 v$latestVer"
+        isChecking -> "正在检查更新..."
+        else -> "检查更新"
+    }
+    val subtitle = when {
+        hasUpdate -> "点击立即下载并安装"
+        failed -> "检查失败，点击重试"
+        else -> "每 3 小时自动检查 · 仅手动安装"
+    }
+    val badgeText = when {
+        isUpdating -> "下载中"
+        hasUpdate -> "立即升级"
+        isChecking -> "检查中"
+        failed -> "重试"
+        else -> "已是最新"
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 54.dp)
+            .neuCeramicRow(
+                corner = 12.dp,
+                isFocused = { isFocused },
+                isActive = { hasUpdate },
+            )
+            .onFocusChanged { isFocused = it.isFocused }
+            .handleKeyEvents(
+                onSelect = onClick,
+                onLeft = onExitLeft,
+                onRight = {},
+            )
+            .focusable(interactionSource = interactionSource)
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .height(20.dp)
+                .graphicsLayer { alpha = if (isFocused || hasUpdate) 1f else 0f }
+                .clip(RoundedCornerShape(2.dp))
+                .background(NeuPalette.Accent),
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontSize = 14.sp,
+                    fontWeight = if (isFocused || hasUpdate) FontWeight.Bold else FontWeight.SemiBold,
+                ),
+                color = if (hasUpdate) NeuPalette.Accent else NeuPalette.Label,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                color = if (isFocused) NeuPalette.Label.copy(alpha = 0.72f) else NeuPalette.SecondaryLabel,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Text(
+            text = badgeText,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = 12.sp,
+                fontWeight = if (hasUpdate || isFocused) FontWeight.Bold else FontWeight.Medium,
+            ),
+            color = if (hasUpdate || isFocused) NeuPalette.Accent else NeuPalette.SecondaryLabel,
+            maxLines = 1,
+        )
     }
 }
 

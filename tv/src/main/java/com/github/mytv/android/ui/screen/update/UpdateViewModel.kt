@@ -1,5 +1,6 @@
 package com.github.mytv.android.ui.screen.update
 
+import android.os.SystemClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -9,6 +10,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.github.mytv.android.BuildConfig
 import com.github.mytv.android.R
+import com.github.mytv.android.ui.utils.Configs
 import com.github.mytv.core.data.entities.git.GitRelease
 import com.github.mytv.core.data.network.GithubReleaseDownloader
 import com.github.mytv.core.data.repositories.git.GitRepository
@@ -32,7 +34,14 @@ class UpdateViewModel(
 ) : ViewModel() {
     private val log = Logger.create("UpdateViewModel")
 
-    private var _isChecking = false
+    private var _isChecking by mutableStateOf(false)
+    val isChecking get() = _isChecking
+
+    private var _lastCheckFailed by mutableStateOf(false)
+    val lastCheckFailed get() = _lastCheckFailed
+
+    private var checkFailures = 0
+    private var retryAtElapsed = 0L
 
     private var _isUpdating by mutableStateOf(false)
     val isUpdating get() = _isUpdating
@@ -50,17 +59,24 @@ class UpdateViewModel(
     val downloadedApkPath: String?
         get() = downloadedApk?.absolutePath
 
-    suspend fun checkUpdate(currentVersion: String, channel: String) {
-        if (_isChecking) return
-        if (_isUpdateAvailable) return
+    suspend fun checkUpdate(currentVersion: String, channel: String, force: Boolean = false) {
+        if (_isChecking || _isUpdating) return
+        if (_isUpdateAvailable && !force) return
 
         try {
             log.i("开始检查更新（${channel}）...")
 
             _isChecking = true
+            _lastCheckFailed = false
             val releaseUrl = Constants.GIT_RELEASE_LATEST_URL[channel] ?: return
             _latestRelease = GitRepository().latestRelease(releaseUrl, BuildConfig.FLAVOR)
             _isUpdateAvailable = _latestRelease.version.compareVersion(currentVersion) > 0
+            Configs.appUpdateLastCheckedAt = System.currentTimeMillis()
+            if (_isUpdateAvailable && _latestRelease.version.isNotBlank()) {
+                Configs.appLastLatestVersion = _latestRelease.version
+            }
+            checkFailures = 0
+            retryAtElapsed = 0L
             ApkInstallStatus.publish(Globals.context, ApkInstallState.Idle)
 
             log.i("最新版本: ${_latestRelease.version}")
@@ -68,9 +84,55 @@ class UpdateViewModel(
             throw ex
         } catch (ex: Exception) {
             log.e("检查更新失败", ex)
+            _lastCheckFailed = true
+            val delayMs = RETRY_DELAYS[checkFailures.coerceAtMost(RETRY_DELAYS.lastIndex)]
+            checkFailures = (checkFailures + 1).coerceAtMost(RETRY_DELAYS.size)
+            retryAtElapsed = SystemClock.elapsedRealtime() + delayMs
             _latestRelease = _latestRelease.copy(description = ex.message ?: "检查更新失败")
         } finally {
             _isChecking = false
+        }
+    }
+
+    /**
+     * 模仿 TV Launcher 的节流检查策略：
+     * - 常规后台/前台检查间隔 3 小时（[MAX_AGE_MS]）；
+     * - 打开设置窗口时缩短至 10 分钟（[SETTINGS_MAX_AGE_MS]）；
+     * - 失败后按 30s -> 2m -> 10m -> 30m 阶梯退避；
+     * - 仅在后台静默检查版本号，不自动下载或打断播放。
+     */
+    fun checkIfStale(
+        force: Boolean = false,
+        maxAgeMs: Long = MAX_AGE_MS,
+        showFeedback: Boolean = force,
+        currentVersion: String = BuildConfig.VERSION_NAME,
+        channel: String = Configs.updateChannel,
+    ) {
+        if (_isChecking || _isUpdating) return
+        if (!force) {
+            if (_isUpdateAvailable) return
+            val nowElapsed = SystemClock.elapsedRealtime()
+            if (checkFailures > 0 && nowElapsed < retryAtElapsed) return
+            val lastChecked = Configs.appUpdateLastCheckedAt
+            val age = System.currentTimeMillis() - lastChecked
+            if (checkFailures == 0 && lastChecked > 0L && age in 0 until maxAgeMs) return
+        }
+        viewModelScope.launch {
+            if (showFeedback) {
+                Snackbar.show(
+                    Globals.context.getString(R.string.ui_channel_info_update_checking),
+                    leadingLoading = true,
+                    duration = 4_000,
+                )
+            }
+            checkUpdate(currentVersion = currentVersion, channel = channel, force = force)
+            if (showFeedback) {
+                when {
+                    _lastCheckFailed -> Snackbar.show("检查更新失败，请稍后重试", type = SnackbarType.ERROR)
+                    _isUpdateAvailable -> Snackbar.show("${Globals.context.getString(R.string.ui_channel_info_update_found)}v${_latestRelease.version}")
+                    else -> Snackbar.show(Globals.context.getString(R.string.ui_channel_info_update_latest))
+                }
+            }
         }
     }
 
@@ -199,6 +261,9 @@ class UpdateViewModel(
     }
 
     companion object {
+        const val MAX_AGE_MS = 3 * 60 * 60 * 1000L
+        const val SETTINGS_MAX_AGE_MS = 10 * 60 * 1000L
+        private val RETRY_DELAYS = longArrayOf(30_000L, 120_000L, 600_000L, 1_800_000L)
         var instance: UpdateViewModel? = null
     }
 }
