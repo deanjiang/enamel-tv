@@ -98,6 +98,8 @@ import com.github.mytv.android.ui.screen.player.gestures.rememberPlayerSwipeStat
 import com.github.mytv.android.ui.screen.player.portrait.PortraitVideoOverlay
 import com.github.mytv.android.ui.screen.settings.SettingsViewModel
 import com.github.mytv.android.ui.screen.settings.settingsVM
+import com.github.mytv.android.ui.screen.update.UpdateInstallEffect
+import com.github.mytv.android.ui.screen.update.updateVM
 import com.github.mytv.android.ui.screensold.audiotracks.AudioTracksScreen
 import com.github.mytv.android.ui.screensold.cast.CastScreen
 import com.github.mytv.android.ui.screensold.videoplayer.background.BackgroundPlayBridge
@@ -187,6 +189,7 @@ fun MainContent(
     onFusionNavigate: (FusionNavigation) -> Unit = {},
 ) {
     val isLoading = isLoadingProvider()
+    UpdateInstallEffect(updateVM)
     val coroutineScope = rememberCoroutineScope()
     val log = remember { Logger.create("MainContent")}
     val lastChannel = settingsViewModel.iptvChannelLastPlay

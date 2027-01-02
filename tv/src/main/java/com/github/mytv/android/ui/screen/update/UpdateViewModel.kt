@@ -136,6 +136,12 @@ class UpdateViewModel(
         }
     }
 
+    fun startDownloadAndUpdate() {
+        viewModelScope.launch {
+            downloadAndUpdate()
+        }
+    }
+
     suspend fun downloadAndUpdate() {
         if (!_isUpdateAvailable || _isUpdating) return
 

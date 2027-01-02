@@ -1197,7 +1197,7 @@ private fun RegionSettingsColumnPanel(
                 onExitLeft = onExitLeft,
                 onClick = {
                     if (updateViewModel.isUpdateAvailable) {
-                        coroutineScope.launch { updateViewModel.downloadAndUpdate() }
+                        updateViewModel.startDownloadAndUpdate()
                     } else {
                         updateViewModel.checkIfStale(force = true)
                     }
