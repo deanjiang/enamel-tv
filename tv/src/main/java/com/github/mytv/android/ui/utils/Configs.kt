@@ -365,6 +365,8 @@ object Configs {
 
         /** 经典选台界面单独显示频道号 */
         UI_CLASSIC_SHOW_CHANNEL_NO,
+        UI_SHOW_POOR_QUALITY_CHANNELS,
+        UI_SHOW_UNPROBED_CHANNELS,
 
         /** ==================== 更新 ==================== */
         /** 更新强提醒 */
@@ -1139,6 +1141,12 @@ object Configs {
 
     /** 经典选台界面单独显示频道号 */
     var uiClassicShowChannelNo by SpState.boolean(KEY.UI_CLASSIC_SHOW_CHANNEL_NO.name, true)
+
+    /** 频道列表是否显示低质量（暗红点）频道，默认显示 */
+    var uiShowPoorQualityChannels by SpState.boolean(KEY.UI_SHOW_POOR_QUALITY_CHANNELS.name, true)
+
+    /** 频道列表是否显示未扫描（灰点）频道，默认显示 */
+    var uiShowUnprobedChannels by SpState.boolean(KEY.UI_SHOW_UNPROBED_CHANNELS.name, true)
 
     /** 界面密度缩放比例 */
     var uiDensityScaleRatio by SpState.float(KEY.UI_DENSITY_SCALE_RATIO.name, 0f)

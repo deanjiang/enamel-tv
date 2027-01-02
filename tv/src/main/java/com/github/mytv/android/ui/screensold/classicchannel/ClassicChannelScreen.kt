@@ -374,22 +374,40 @@ fun ClassicChannelScreen(
     val realGroups = remember(previewIptvSource, channelGroupList, previewChannelGroupList) {
         if (previewIptvSource == currentIptvSourceProvider()) channelGroupList else previewChannelGroupList
     }
+    val showPoorQuality = Configs.uiShowPoorQualityChannels
+    val showUnprobed = Configs.uiShowUnprobedChannels
+    fun isChannelVisibleByQuality(channel: Channel): Boolean {
+        if (showPoorQuality && showUnprobed) return true
+        if (!com.github.mytv.core.data.stores.AppStores.initialized) return true
+        return when (com.github.mytv.core.data.stores.AppStores.perfStats.getChannelQualityTier(channel.lineList)) {
+            com.github.mytv.core.data.perf.PerfStatsRepository.ChannelQualityTier.POOR -> showPoorQuality
+            com.github.mytv.core.data.perf.PerfStatsRepository.ChannelQualityTier.UNPROBED -> showUnprobed
+            else -> true
+        }
+    }
+
     // 完整连续频道目录（自下而上递增：编号最小的 #1 在最底部，编号最大的 #N 在最顶部），
     // 保证遥控器上键永远递增频道号、下键永远递减频道号，且与左侧分组方向完全一致。
     // 同时维护「分组 -> 该组最小编号频道的显示索引」与「显示索引 -> 所属分组」的 O(1) 双向映射。
-    val flattenedCatalog = remember(realGroups, encryptedGroups) {
+    // 过滤低质量/未扫描频道时，严格保留原始 unfilteredIndex 对应的频道号，不重排编号。
+    val flattenedCatalog = remember(realGroups, encryptedGroups, showPoorQuality, showUnprobed) {
         val naturalChannels = ArrayList<Channel>()
         val naturalIndexToGroup = ArrayList<ChannelGroup>()
         val groupNaturalFirstIndex = HashMap<ChannelGroup, Int>()
         val channelNoByName = HashMap<String, String>()
+        var unfilteredIndex = 0
         for (group in realGroups) {
             if (encryptedGroups && group.name.matches(ENCRYPTED_GROUP_REGEX)) continue
             if (group.channelList.isEmpty()) continue
-            groupNaturalFirstIndex[group] = naturalChannels.size
             for (ch in group.channelList) {
-                val naturalNo = (naturalChannels.size + 1).toString().padStart(2, '0')
+                val naturalNo = (unfilteredIndex + 1).toString().padStart(2, '0')
+                unfilteredIndex++
                 val resolvedNo = ch.no.takeIf { ch.index >= 0 && it.isNotBlank() && it != "00" } ?: naturalNo
                 channelNoByName.putIfAbsent(ch.name, resolvedNo)
+                if (!isChannelVisibleByQuality(ch)) continue
+                if (!groupNaturalFirstIndex.containsKey(group)) {
+                    groupNaturalFirstIndex[group] = naturalChannels.size
+                }
                 naturalChannels.add(ch)
                 naturalIndexToGroup.add(group)
             }
@@ -685,15 +703,16 @@ fun ClassicChannelScreen(
                 )
             } else {
             val displayedChannels = if (isSyntheticGroup) {
-                when (focusedChannelGroup) {
+                val raw = when (focusedChannelGroup) {
                     ClassicPanelScreenFavoriteChannelGroup -> favoriteChannelListProvider()
                     ClassicPanelScreenHistoryChannelGroup -> historyChannelListProvider()
                     else -> focusedChannelGroup.channelList
                 }
+                ChannelList(raw.filter(::isChannelVisibleByQuality))
             } else if (flattenedCatalog.channels.isNotEmpty()) {
                 flattenedCatalog.channels
             } else {
-                focusedChannelGroup.channelList
+                ChannelList(focusedChannelGroup.channelList.filter(::isChannelVisibleByQuality))
             }
             val listIdentityKey: Any = if (isSyntheticGroup) focusedChannelGroup else "all_real_channels"
             val listBadge = if (isSyntheticGroup) {
@@ -1095,6 +1114,33 @@ private fun RegionSettingsColumnPanel(
                 }
             }
 
+            Text(
+                text = "频道过滤",
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.5.sp,
+                ),
+                color = NeuPalette.SecondaryLabel,
+                modifier = Modifier.padding(start = 6.dp, top = 6.dp),
+            )
+
+            RegionFilterToggleRow(
+                label = "显示低质量频道",
+                dotColor = androidx.compose.ui.graphics.Color(0xFFA94442),
+                checked = Configs.uiShowPoorQualityChannels,
+                onToggle = { Configs.uiShowPoorQualityChannels = !Configs.uiShowPoorQualityChannels },
+                onExitLeft = onExitLeft,
+            )
+
+            RegionFilterToggleRow(
+                label = "显示未扫描频道",
+                dotColor = androidx.compose.ui.graphics.Color(0xFFB8C0CC),
+                checked = Configs.uiShowUnprobedChannels,
+                onToggle = { Configs.uiShowUnprobedChannels = !Configs.uiShowUnprobedChannels },
+                onExitLeft = onExitLeft,
+            )
+
             Spacer(modifier = Modifier.weight(1f))
 
             Text(
@@ -1107,6 +1153,60 @@ private fun RegionSettingsColumnPanel(
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
             )
         }
+    }
+}
+
+@Composable
+private fun RegionFilterToggleRow(
+    label: String,
+    dotColor: androidx.compose.ui.graphics.Color,
+    checked: Boolean,
+    onToggle: () -> Unit,
+    onExitLeft: () -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    var isFocused by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .neuCeramicRow(
+                corner = 12.dp,
+                isFocused = { isFocused },
+                isActive = { false },
+            )
+            .onFocusChanged { isFocused = it.isFocused }
+            .handleKeyEvents(
+                onSelect = onToggle,
+                onLeft = onExitLeft,
+                onRight = {},
+            )
+            .focusable(interactionSource = interactionSource)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .clip(androidx.compose.foundation.shape.CircleShape)
+                .background(dotColor),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleSmall.copy(
+                fontSize = 14.sp,
+                fontWeight = if (isFocused) FontWeight.Bold else FontWeight.SemiBold,
+            ),
+            color = NeuPalette.Label,
+            maxLines = 1,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = if (checked) "显示" else "隐藏",
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = if (checked) NeuPalette.Accent else NeuPalette.TertiaryLabel,
+        )
     }
 }
 

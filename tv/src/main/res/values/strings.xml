@@ -373,6 +373,10 @@
     <string name="ui_classic_show_channel_info_desc">右侧显示当前频道的节目信息</string>
     <string name="ui_classic_show_channel_no">频道号和台标一起显示</string>
     <string name="ui_classic_show_channel_no_desc">没有台标时显示台名首字</string>
+    <string name="ui_show_poor_quality_channels">显示低质量频道</string>
+    <string name="ui_show_poor_quality_channels_desc">关闭后隐藏暗红色质量标记的频道（不改变其余频道号）</string>
+    <string name="ui_show_unprobed_channels">显示未扫描频道</string>
+    <string name="ui_show_unprobed_channels_desc">关闭后隐藏灰色未探测标记的频道（不改变其余频道号）</string>
     <string name="ui_classic_show_all_channels">「全部频道」分组</string>
     <string name="ui_classic_show_all_channels_desc">列出当前订阅源的所有频道</string>
     <string name="ui_time_show_mode">播放时显示时间</string>

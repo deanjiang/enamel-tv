@@ -362,6 +362,10 @@
     <string name="ui_classic_show_channel_info_desc">Shows program info for the current channel beside the list</string>
     <string name="ui_classic_show_channel_no">Show number with logo</string>
     <string name="ui_classic_show_channel_no_desc">Shows the first letter of the name when there is no logo</string>
+    <string name="ui_show_poor_quality_channels">Show low-quality channels</string>
+    <string name="ui_show_poor_quality_channels_desc">Hide channels marked with a dark red dot without changing channel numbers</string>
+    <string name="ui_show_unprobed_channels">Show unscanned channels</string>
+    <string name="ui_show_unprobed_channels_desc">Hide channels marked with a grey dot without changing channel numbers</string>
     <string name="ui_classic_show_all_channels">All channels group</string>
     <string name="ui_classic_show_all_channels_desc">Lists every channel in the current source</string>
     <string name="ui_time_show_mode">Show time during playback</string>

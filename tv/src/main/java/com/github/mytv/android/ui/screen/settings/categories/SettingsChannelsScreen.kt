@@ -95,6 +95,30 @@ fun SettingsChannelsScreen(
                 )
             }
 
+            item(key = "channels_show_poor_quality") {
+                SettingsListItem(
+                    headlineContent = stringResource(R.string.ui_show_poor_quality_channels),
+                    supportingContent = stringResource(R.string.ui_show_poor_quality_channels_desc),
+                    tags = listOf(classicTag()),
+                    trailingContent = { Switch(Configs.uiShowPoorQualityChannels, null) },
+                    onSelect = {
+                        Configs.uiShowPoorQualityChannels = !Configs.uiShowPoorQualityChannels
+                    },
+                )
+            }
+
+            item(key = "channels_show_unprobed") {
+                SettingsListItem(
+                    headlineContent = stringResource(R.string.ui_show_unprobed_channels),
+                    supportingContent = stringResource(R.string.ui_show_unprobed_channels_desc),
+                    tags = listOf(classicTag()),
+                    trailingContent = { Switch(Configs.uiShowUnprobedChannels, null) },
+                    onSelect = {
+                        Configs.uiShowUnprobedChannels = !Configs.uiShowUnprobedChannels
+                    },
+                )
+            }
+
             item(key = "channels_classic_epg_always") {
                 SettingsListItem(
                     headlineContent = stringResource(R.string.ui_epg_always_show_in_classic_channel_screen),
