@@ -1126,18 +1126,18 @@ private fun RegionSettingsColumnPanel(
             )
 
             RegionFilterToggleRow(
-                label = "显示低质量频道",
+                label = "低质量频道",
                 dotColor = androidx.compose.ui.graphics.Color(0xFFA94442),
                 checked = Configs.uiShowPoorQualityChannels,
-                onToggle = { Configs.uiShowPoorQualityChannels = !Configs.uiShowPoorQualityChannels },
+                onSelectValue = { Configs.uiShowPoorQualityChannels = it },
                 onExitLeft = onExitLeft,
             )
 
             RegionFilterToggleRow(
-                label = "显示未扫描频道",
+                label = "未扫描频道",
                 dotColor = androidx.compose.ui.graphics.Color(0xFFB8C0CC),
                 checked = Configs.uiShowUnprobedChannels,
-                onToggle = { Configs.uiShowUnprobedChannels = !Configs.uiShowUnprobedChannels },
+                onSelectValue = { Configs.uiShowUnprobedChannels = it },
                 onExitLeft = onExitLeft,
             )
 
@@ -1161,29 +1161,17 @@ private fun RegionFilterToggleRow(
     label: String,
     dotColor: androidx.compose.ui.graphics.Color,
     checked: Boolean,
-    onToggle: () -> Unit,
+    onSelectValue: (Boolean) -> Unit,
     onExitLeft: () -> Unit,
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    var isFocused by remember { mutableStateOf(false) }
+    val showRequester = remember { FocusRequester() }
+    val hideRequester = remember { FocusRequester() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .neuCeramicRow(
-                corner = 12.dp,
-                isFocused = { isFocused },
-                isActive = { false },
-            )
-            .onFocusChanged { isFocused = it.isFocused }
-            .handleKeyEvents(
-                onSelect = onToggle,
-                onLeft = onExitLeft,
-                onRight = {},
-            )
-            .focusable(interactionSource = interactionSource)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+            .heightIn(min = 46.dp)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -1196,16 +1184,69 @@ private fun RegionFilterToggleRow(
             text = label,
             style = MaterialTheme.typography.titleSmall.copy(
                 fontSize = 14.sp,
-                fontWeight = if (isFocused) FontWeight.Bold else FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
             ),
             color = NeuPalette.Label,
             maxLines = 1,
             modifier = Modifier.weight(1f),
         )
+        FilterOptionChip(
+            text = "显示",
+            active = checked,
+            focusRequester = showRequester,
+            onSelect = { onSelectValue(true) },
+            onLeft = onExitLeft,
+            onRight = { hideRequester.tryRequestFocus() },
+        )
+        FilterOptionChip(
+            text = "隐藏",
+            active = !checked,
+            focusRequester = hideRequester,
+            onSelect = { onSelectValue(false) },
+            onLeft = { showRequester.tryRequestFocus() },
+            onRight = {},
+        )
+    }
+}
+
+@Composable
+private fun FilterOptionChip(
+    text: String,
+    active: Boolean,
+    focusRequester: FocusRequester,
+    onSelect: () -> Unit,
+    onLeft: () -> Unit,
+    onRight: () -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    var isFocused by remember { mutableStateOf(false) }
+    val fg = if (isFocused || active) NeuPalette.Accent else NeuPalette.SecondaryLabel
+    Box(
+        modifier = Modifier
+            .neuCeramicRow(
+                corner = 18.dp,
+                isFocused = { isFocused },
+                isActive = { active },
+            )
+            .focusRequester(focusRequester)
+            .onFocusChanged { isFocused = it.isFocused }
+            .handleKeyEvents(
+                onSelect = onSelect,
+                onLeft = onLeft,
+                onRight = onRight,
+            )
+            .focusable(interactionSource = interactionSource)
+            .padding(horizontal = 13.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
         Text(
-            text = if (checked) "显示" else "隐藏",
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = if (checked) NeuPalette.Accent else NeuPalette.TertiaryLabel,
+            text = text,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = 13.sp,
+                fontWeight = if (isFocused || active) FontWeight.SemiBold else FontWeight.Medium,
+            ),
+            color = fg,
+            maxLines = 1,
         )
     }
 }
