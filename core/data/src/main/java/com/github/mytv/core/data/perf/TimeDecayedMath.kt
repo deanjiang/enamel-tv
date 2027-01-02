@@ -183,15 +183,16 @@ object UrlQualityScorer {
     }
 
     /**
-     * 分辨率评分（0..1）：
-     * 电视屏显为 HD/1080p，达到 1080p 即给满分 1.0，更高分辨率（4K/8K）不再额外加分。
+     * 分辨率乘法因子（[0.32, 1.0]）：
+     * 电视屏显为 HD/1080p，达到 1080p 即给满分 1.0，更高分辨率（4K/8K）不再额外加分；
+     * 极低分辨率（如 360p）会显著拉低整条流得分。
      */
     fun resolutionScore(videoHeight: Int): Double = when {
         videoHeight >= 1080 -> 1.0
-        videoHeight >= 720 -> 0.80
-        videoHeight >= 480 -> 0.50
-        videoHeight > 0 -> 0.25
-        else -> 0.70
+        videoHeight >= 720 -> 0.90
+        videoHeight >= 480 -> 0.65
+        videoHeight > 0 -> 0.32
+        else -> 0.90
     }
 
     fun score(entity: UrlPerfStatsEntity?): Double {
@@ -205,43 +206,26 @@ object UrlQualityScorer {
         }
 
         val avail = if (entity.availWSum > 1e-9) entity.availMean.coerceIn(0.0, 1.0) else 0.85
-        val availGate = avail.pow(1.25)
+        val availGate = avail.pow(1.25).coerceAtLeast(1e-6)
 
         val p90Lat = p90LatencyMs(entity)
-        val sLatency = if (p90Lat != null) {
-            // 对数映射：<= 350ms -> 1.0，>= 5000ms -> 0.0
-            val clamped = p90Lat.coerceIn(350.0, 5000.0)
-            val norm = (ln(5000.0) - ln(clamped)) / (ln(5000.0) - ln(350.0))
-            norm.coerceIn(0.0, 1.0)
+        val fLatency = if (p90Lat != null) {
+            // 对数归一化后做幂次校准：<=350ms -> 1.0, 1000ms -> ~0.94, 4000ms -> ~0.42, >=5500ms -> 0.22
+            val clamped = p90Lat.coerceIn(350.0, 5500.0)
+            val x = (ln(clamped) - ln(350.0)) / (ln(5500.0) - ln(350.0))
+            (1.0 - 0.78 * x.pow(2.0)).coerceIn(0.22, 1.0)
         } else {
-            0.55
+            0.85
         }
 
         val p10Speed = p10SpeedKbps(entity)
-        val sSpeed = if (p10Speed != null) {
-            // 对数映射：300 kbps -> 0.0，12000 kbps -> 1.0（清晰拉开 1M 普清与 5M~12M 高码率档位）
-            val clamped = p10Speed.coerceIn(300.0, 12_000.0)
-            val norm = (ln(clamped) - ln(300.0)) / (ln(12_000.0) - ln(300.0))
-            norm.coerceIn(0.0, 1.0)
+        val fSpeed = if (p10Speed != null) {
+            // >=10000kbps -> 1.0, 2500kbps -> ~0.89, 800kbps -> ~0.62, <=300kbps -> 0.22
+            val clamped = p10Speed.coerceIn(300.0, 10_000.0)
+            val x = (ln(10_000.0) - ln(clamped)) / (ln(10_000.0) - ln(300.0))
+            (1.0 - 0.78 * x.pow(1.7)).coerceIn(0.22, 1.0)
         } else {
-            0.50
-        }
-
-        val raw = if (entity.urlType == UrlPerfStatsEntity.TYPE_EPG) {
-            // EPG 无播放卡顿概念，按首包响应 + 下载速度综合评分
-            0.55 * sLatency + 0.45 * sSpeed
-        } else {
-            val p90Stutter = p90StutterSecPerMin(entity)
-            val sStutter = if (p90Stutter != null) {
-                // 0 s/min -> 1.0, 1 s/min -> 0.72, 3 s/min -> 0.37, 6 s/min -> 0.14
-                exp(-p90Stutter / 3.0).coerceIn(0.0, 1.0)
-            } else {
-                // 尚无实播卡顿记录时给偏乐观中性分，等实播逐步校准
-                0.85
-            }
-            val sRes = resolutionScore(entity.videoHeight)
-            // 速度/码率 32% + 卡顿稳定 30% + 首包时延 23% + 分辨率(1080p封顶) 15%
-            0.32 * sSpeed + 0.30 * sStutter + 0.23 * sLatency + 0.15 * sRes
+            0.85
         }
 
         // 单次偶发失败做轻度惩罚但不熔断
@@ -251,7 +235,23 @@ object UrlQualityScorer {
             else -> 1.0
         }
 
-        return (100.0 * availGate * failurePenalty * raw).coerceIn(0.0, 100.0)
+        // 全乘法关系（对数域直接相加）：任意单项极差都会把总分拉入低分区，不再被其他高分项掩盖
+        val logScore = if (entity.urlType == UrlPerfStatsEntity.TYPE_EPG) {
+            ln(100.0) + ln(availGate) + ln(failurePenalty) + 0.85 * ln(fLatency) + 0.75 * ln(fSpeed)
+        } else {
+            val p90Stutter = p90StutterSecPerMin(entity)
+            val fStutter = if (p90Stutter != null) {
+                // 0 s/min -> 1.0, 2 s/min -> 0.67, 6 s/min -> 0.30, >=10 s/min -> 0.15
+                exp(-p90Stutter / 5.0).coerceIn(0.15, 1.0)
+            } else {
+                // 尚无实播卡顿记录时给偏乐观中性分，等实播逐步校准
+                0.94
+            }
+            val fRes = resolutionScore(entity.videoHeight).coerceIn(0.32, 1.0)
+            ln(100.0) + ln(availGate) + ln(failurePenalty) + ln(fLatency) + ln(fSpeed) + ln(fStutter) + ln(fRes)
+        }
+
+        return exp(logScore).coerceIn(0.0, 100.0)
     }
 
     /**

@@ -346,7 +346,8 @@ class MainContentState(
             }
 
             val stabDeltaMs = (nowElapsed - telemetryStabilityCursorElapsedMs).coerceAtLeast(0L)
-            if (stabDeltaMs >= 25_000L) {
+            val minStabWindowMs = if (telemetryAccumulatedRebufferMs > 0L) 5_000L else 10_000L
+            if (stabDeltaMs >= minStabWindowMs) {
                 val stutterSecPerMin = (telemetryAccumulatedRebufferMs / 1000.0) / (stabDeltaMs / 60_000.0)
                 val bitrateKbps = videoPlayerState.realtimeBitrate?.takeIf { it > 0 }?.let { it / 1000.0 }
                 val vMeta = videoPlayerState.metadata.video

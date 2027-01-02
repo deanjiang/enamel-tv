@@ -301,4 +301,67 @@ class TimeDecayedMathTest {
         )
         assertTrue(!UrlQualityScorer.isUnusableForUser(healed))
     }
+
+    @Test
+    fun `multiplicative log-additive scoring drops any single fatal weakness below 35`() {
+        val smoothHd = UrlQualityScorer.applySample(
+            existing = null,
+            url = "http://cdn.test/smooth.m3u8",
+            urlType = UrlPerfStatsEntity.TYPE_STREAM,
+            nowMs = baseTimeMs,
+            latencyMs = 700L,
+            speedKbps = 5000.0,
+            stutterSecPerMin = 0.0,
+            success = true,
+            isPlayback = true,
+            videoWidth = 1920,
+            videoHeight = 1080,
+        )
+        assertTrue("Smooth 1080p stream should be GOOD (>=68), was ${smoothHd.qualityScore}", smoothHd.qualityScore >= 68.0)
+
+        val heavyStutter = UrlQualityScorer.applySample(
+            existing = null,
+            url = "http://cdn.test/heavy_stutter.m3u8",
+            urlType = UrlPerfStatsEntity.TYPE_STREAM,
+            nowMs = baseTimeMs,
+            latencyMs = 800L,
+            speedKbps = 4500.0,
+            stutterSecPerMin = 6.0,
+            success = true,
+            isPlayback = true,
+            videoWidth = 1920,
+            videoHeight = 1080,
+        )
+        assertTrue("Heavy stutter (6s/min) should be POOR (<35), was ${heavyStutter.qualityScore}", heavyStutter.qualityScore < 35.0)
+
+        val slowLoad = UrlQualityScorer.applySample(
+            existing = null,
+            url = "http://cdn.test/slow_load.m3u8",
+            urlType = UrlPerfStatsEntity.TYPE_STREAM,
+            nowMs = baseTimeMs,
+            latencyMs = 5000L,
+            speedKbps = 4500.0,
+            stutterSecPerMin = 0.0,
+            success = true,
+            isPlayback = true,
+            videoWidth = 1920,
+            videoHeight = 1080,
+        )
+        assertTrue("5s startup latency should be POOR (<35), was ${slowLoad.qualityScore}", slowLoad.qualityScore < 35.0)
+
+        val crawlSpeed = UrlQualityScorer.applySample(
+            existing = null,
+            url = "http://cdn.test/crawl_speed.m3u8",
+            urlType = UrlPerfStatsEntity.TYPE_STREAM,
+            nowMs = baseTimeMs,
+            latencyMs = 600L,
+            speedKbps = 350.0,
+            stutterSecPerMin = 0.0,
+            success = true,
+            isPlayback = true,
+            videoWidth = 1920,
+            videoHeight = 1080,
+        )
+        assertTrue("350kbps speed should be POOR (<35), was ${crawlSpeed.qualityScore}", crawlSpeed.qualityScore < 35.0)
+    }
 }

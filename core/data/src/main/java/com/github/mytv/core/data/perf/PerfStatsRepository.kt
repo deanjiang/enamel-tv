@@ -51,7 +51,9 @@ class PerfStatsRepository(
             val urls = dao.getAllUrlPerfStats()
             val watches = dao.getAllChannelWatchStats()
             urlStatsCache.clear()
-            for (u in urls) urlStatsCache[u.url] = u
+            for (u in urls) {
+                urlStatsCache[u.url] = u.copy(qualityScore = UrlQualityScorer.score(u))
+            }
             watchStatsCache.clear()
             for (w in watches) watchStatsCache[w.channelName] = w
             loadedOnce = true
