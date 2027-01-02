@@ -214,6 +214,222 @@ def retire(args):
           % (m2['channels'], m2['channels_live'], m2['sources'], m2['active'], m2['retired']))
 
 
+def apply_content(cat, content_map, egress, src, idx=None):
+    idx = idx or {x['url']: x for x in cat['sources']}
+    cm = json.load(open(content_map, encoding='utf-8'))
+    n = 0
+    for u, v in cm.items():
+        s = idx.get(u) or idx.get(u.rstrip('/')) or idx.get(u + '/')
+        if not s:
+            print('  内容判断未匹配:', u[:80]); continue
+        c = s.get('content') or {}
+        c.update({'verdict': v.get('verdict'), 'verdict_note': v.get('verdict_note', ''),
+                  'has_video': v.get('has_video', True),
+                  'static': v.get('static', False), 'at': TODAY(), 'egress': egress,
+                  'evidence': 'cap:%s' % src, 'mae': v.get('mae'),
+                  'confidence': v.get('confidence', 'medium'),
+                  'note': v.get('note', ''), 'lang': v.get('lang')})
+        s['content'] = c
+        n += 1
+    print('  内容判断写入 %d 条' % n)
+
+
+def ingest(cat, cap_path, egress, src, content_map=None, version=None, quiet=False):
+    """把一份 cap.json 的观测写回 catalog（只追加 obs，不擅自改判定）。"""
+    d = json.load(open(cap_path, encoding='utf-8'))
+    idx = {x['url']: x for x in cat['sources']}
+    stat = {'ok': 0, 'fail': 0, 'miss': 0, 'new_ok': 0, 'restore_cand': []}
+    for it in d['items']:
+        s = idx.get(it['url'])
+        if not s:
+            stat['miss'] += 1
+            continue
+        eg = s['tests'][egress]
+        obs = {'at': TODAY(), 'src': src, 'ok': bool(it['ok']), 'note': it['note'][:120],
+               'mae': it.get('mae'), 'w': it.get('w'), 'h': it.get('h'),
+               'pl_ms': it.get('pl_ms'), 'kbps': it.get('kbps'), 'dur': it.get('dur')}
+        if it.get('nframe') is not None:
+            obs['nframe'] = it['nframe']
+        eg['obs'].append(obs)
+        eg['last'] = TODAY()
+        eg['last_obs'] = {'at': TODAY(), 'ok': obs['ok'], 'note': obs['note'],
+                          'src': src, 'mae': obs['mae'], 'kbps': obs['kbps'],
+                          'pl_ms': obs['pl_ms']}
+        if obs['ok']:
+            stat['ok'] += 1
+        else:
+            stat['fail'] += 1
+        # 只在该出口从未被测过时才据此定判；已有判定一律不动（观测不改判定）
+        if eg['result'] == 'unknown':
+            eg['result'] = 'ok' if obs['ok'] else 'fail'
+            eg['trust'] = 'tested'
+            if obs['ok']:
+                stat['new_ok'] += 1
+        elif eg['excluded'] and obs['ok']:
+            stat['restore_cand'].append(s['url'])
+            eg['recheck'] = True
+    if content_map:
+        cm = json.load(open(content_map, encoding='utf-8'))
+        for u, v in cm.items():
+            s = idx.get(u) or idx.get(u.rstrip('/'))
+            if not s:
+                continue
+            c = s.get('content') or {}
+            c.update({'verdict': v.get('verdict'), 'has_video': v.get('has_video', True),
+                      'static': v.get('static', False), 'at': TODAY(), 'egress': egress,
+                      'evidence': 'cap:%s' % src, 'mae': v.get('mae'),
+                      'confidence': v.get('confidence', 'medium'),
+                      'note': v.get('note', ''), 'lang': v.get('lang')})
+            s['content'] = c
+    recount(cat)
+    if version:
+        cat['meta']['catalog_version'] = str(version)
+    cat['meta']['updated_at'] = NOW()
+    if not quiet:
+        print('%s ← %s：观测 %d 条（ok %d / fail %d / 未匹配 %d），首次定判 ok %d 条'
+              % (egress, src, stat['ok'] + stat['fail'], stat['ok'], stat['fail'],
+                 stat['miss'], stat['new_ok']))
+        if stat['restore_cand']:
+            print('  ↓ 该出口曾被剔除、这次实测可播，可考虑 restore：')
+            for u in stat['restore_cand']:
+                print('    ', u[:100])
+    return stat
+
+
+def update(args):
+    cat = json.load(open(args.catalog, encoding='utf-8'))
+    total = {'restore_cand': []}
+    if not args.cap and args.content:
+        apply_content(cat, args.content, args.egress, args.src or 'manual')
+        recount(cat)
+        json.dump(cat, open(args.catalog, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+        return
+    for cap in args.cap:
+        src = args.src or os.path.basename(os.path.dirname(os.path.abspath(cap)))
+        st = ingest(cat, cap, args.egress, src, args.content, args.version)
+        total['restore_cand'] += st['restore_cand']
+    json.dump(cat, open(args.catalog, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+    m = cat['meta']['stats']
+    print('现况：频道 %d（有活源 %d）源 %d active %d retired %d | HK ok %d / CN ok %d'
+          % (m['channels'], m['channels_live'], m['sources'], m['active'], m['retired'],
+             m['hk_ok'], m['cn_ok']))
+
+
+def measure(args):
+    """跑 cap7 抓帧测速，再把结果写回 catalog。"""
+    import subprocess, tempfile
+    cat = json.load(open(args.catalog, encoding='utf-8'))
+    idx = {x['url']: x for x in cat['sources']}
+    urls = list(args.url or [])
+    for f in (args.from_file or []):
+        urls += [l.strip() for l in open(f, encoding='utf-8')
+                 if l.strip() and not l.startswith('#')]
+    if args.m3u:
+        urls += [e['url'] for e in parse_m3u(args.m3u)]
+    urls = list(dict.fromkeys(urls))
+    if not urls:
+        print('没有待测 URL'); return
+    lines = ['#EXTM3U']
+    for u in urls:
+        s = idx.get(u) or {}
+        nm = s.get('channel') or '未归属'
+        lines += ['#EXTINF:-1 group-title="%s",%s' % (nm, nm), u]
+    tmp = tempfile.mktemp(suffix='.m3u')
+    open(tmp, 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
+    env = dict(os.environ, FF=args.ff, WORK=args.work, T_PL=args.t_pl,
+               T_SEG=args.t_seg, T_FF=args.t_ff)
+    capdir = args.out_dir
+    cmd = [sys.executable, args.capture, tmp, capdir, str(args.workers)]
+    print('跑抓帧：%d 条 → %s' % (len(urls), capdir), flush=True)
+    subprocess.run(cmd, env=env, check=False)
+    capf = os.path.join(capdir, 'cap.json')
+    if not os.path.exists(capf):
+        print('抓帧未产出 cap.json'); return
+    st = ingest(cat, capf, args.egress, args.src or os.path.basename(capdir.rstrip('/')),
+                args.content, args.version)
+    json.dump(cat, open(args.catalog, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+    m = cat['meta']['stats']
+    print('现况：频道 %d（有活源 %d）源 %d active %d retired %d | HK ok %d / CN ok %d'
+          % (m['channels'], m['channels_live'], m['sources'], m['active'], m['retired'],
+             m['hk_ok'], m['cn_ok']))
+
+
+def exclude(args):
+    """单个出口剔除/恢复（不动整条记录，也不动别的出口）。"""
+    cat = json.load(open(args.catalog, encoding='utf-8'))
+    urls = list(args.url or [])
+    for f in (args.from_file or []):
+        urls += [l.strip() for l in open(f, encoding='utf-8')
+                 if l.strip() and not l.startswith('#')]
+    idx = {x['url']: x for x in cat['sources']}
+    n = 0
+    for u in urls:
+        s = idx.get(u) or idx.get(u.rstrip('/')) or idx.get(u + '/')
+        if not s:
+            print('  未匹配:', u[:90]); continue
+        t = s['tests'][args.egress]
+        if args.undo:
+            t['excluded'] = False
+            t['exclude_reason'] = ''
+            t['exclude_code'] = None
+            t['recheck'] = False
+            act = 'include'
+        else:
+            t['excluded'] = True
+            t['exclude_reason'] = args.reason or ''
+            t['exclude_code'] = args.code
+            t['recheck'] = True
+            act = 'exclude'
+        s['history'].append({'ts': TODAY(), 'action': '%s:%s' % (act, args.egress),
+                             'detail': (args.reason or '')[:100]})
+        n += 1
+    recount(cat)
+    if args.version:
+        cat['meta']['catalog_version'] = str(args.version)
+    cat['meta']['updated_at'] = NOW()
+    json.dump(cat, open(args.catalog, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+    m = cat['meta']['stats']
+    print('%s 出口%s %d 条；现况 HK ok %d / CN ok %d'
+          % (args.egress.upper(), '恢复' if args.undo else '剔除', n, m['hk_ok'], m['cn_ok']))
+
+
+def restore(args):
+    cat = json.load(open(args.catalog, encoding='utf-8'))
+    urls = list(args.url or [])
+    for f in (args.from_file or []):
+        urls += [l.strip() for l in open(f, encoding='utf-8')
+                 if l.strip() and not l.startswith('#')]
+    idx = {x['url']: x for x in cat['sources']}
+    n = 0
+    for u in urls:
+        s = idx.get(u) or idx.get(u.rstrip('/')) or idx.get(u + '/')
+        if not s:
+            print('  未匹配:', u[:90]); continue
+        s['state'] = 'active'
+        s['drop'] = None
+        s['history'].append({'ts': TODAY(), 'action': 'restore',
+                             'detail': args.reason[:100]})
+        for eg in ('hk', 'cn'):
+            s['tests'][eg]['excluded'] = False
+            s['tests'][eg]['exclude_reason'] = ''
+            s['tests'][eg]['exclude_code'] = None
+            s['tests'][eg]['recheck'] = False
+            lo = s['tests'][eg].get('last_obs') or {}
+            if lo.get('ok') and s['tests'][eg].get('result') != 'ok':
+                s['tests'][eg]['result'] = 'ok'
+                s['tests'][eg]['trust'] = 'tested'
+                s['tests'][eg]['note'] = '复测通过后恢复（%s）' % (lo.get('at') or TODAY())
+        n += 1
+    recount(cat)
+    if args.version:
+        cat['meta']['catalog_version'] = str(args.version)
+    cat['meta']['updated_at'] = NOW()
+    json.dump(cat, open(args.catalog, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+    m = cat['meta']['stats']
+    print('已恢复 %d 条；现况 源 %d active %d retired %d | HK ok %d / CN ok %d'
+          % (n, m['sources'], m['active'], m['retired'], m['hk_ok'], m['cn_ok']))
+
+
 def migrate(args):
     hk, cn = parse_m3u(args.hk), parse_m3u(args.cn)
 
@@ -383,14 +599,14 @@ def migrate(args):
             'catalog_version': args.version,
             'updated_at': NOW(),
             'egresses': {
-                'hk': {'name': '香港本地网络', 'ip_note': '已脱敏',
-                       'probe': 'Mac 本机 / curl + ffmpeg 抽帧'},
-                'cn': {'name': '大陆出口', 'city': '北京',
-                       'ip_note': '已脱敏', 'probe': '云主机 / curl + ffmpeg 抽帧'}},
+                'hk': {'name': '香港', 'probe': '本机 / curl + ffmpeg 抽帧'},
+                'cn': {'name': '大陆', 'city': '北京', 'probe': '云主机 / curl + ffmpeg 抽帧'}},
             'policies': {
                 'content_ttl_days': 30,
                 'connectivity_ttl_days': 3,
                 'language_allow': ['zh', 'yue', 'en'],
+                'language_rule': '按整台判：整台音频语种非中文/粤语/英语 → 排除（code=wrong_language）；仅个别节目为外语 → 保留',
+                'location_policy': '地点只记到城市级（香港 / 大陆），不记录运营商、ASN、公网 IP、接入点或住宅类字样',
                 'export_rule': 'state=active 且 tests[egress].result=ok 且未 excluded',
                 'delete_rule': '不删记录：频道整体下线 → state=retired；单出口剔除 → tests[eg].excluded'},
             'stats': {},
@@ -545,6 +761,44 @@ def main():
     r.add_argument('--by', default='manual')
     r.add_argument('--recheck', default='14')
     r.add_argument('--version', default=None)
+    u = sub.add_parser('update')
+    u.add_argument('--catalog', required=True)
+    u.add_argument('--cap', nargs='+', default=[])
+    u.add_argument('--egress', required=True, choices=['hk', 'cn'])
+    u.add_argument('--src', default=None)
+    u.add_argument('--content', default=None)
+    u.add_argument('--version', default=None)
+    ms = sub.add_parser('measure')
+    ms.add_argument('--catalog', required=True)
+    ms.add_argument('--egress', required=True, choices=['hk', 'cn'])
+    ms.add_argument('--url', nargs='*', default=[])
+    ms.add_argument('--from-file', nargs='*', default=[])
+    ms.add_argument('--m3u', default=None)
+    ms.add_argument('--out-dir', required=True)
+    ms.add_argument('--capture', default='./cap7.py')
+    ms.add_argument('--ff', default='ffmpeg')
+    ms.add_argument('--work', default='/tmp/frames7')
+    ms.add_argument('--workers', default='6')
+    ms.add_argument('--t-pl', default='16'); ms.add_argument('--t-seg', default='18')
+    ms.add_argument('--t-ff', default='70')
+    ms.add_argument('--src', default=None)
+    ms.add_argument('--content', default=None)
+    ms.add_argument('--version', default=None)
+    ex = sub.add_parser('exclude')
+    ex.add_argument('--catalog', required=True)
+    ex.add_argument('--egress', required=True, choices=['hk', 'cn'])
+    ex.add_argument('--url', nargs='*', default=[])
+    ex.add_argument('--from-file', nargs='*', default=[])
+    ex.add_argument('--code', default='wrong_language')
+    ex.add_argument('--reason', default='')
+    ex.add_argument('--undo', action='store_true')
+    ex.add_argument('--version', default=None)
+    rs = sub.add_parser('restore')
+    rs.add_argument('--catalog', required=True)
+    rs.add_argument('--url', nargs='*', default=[])
+    rs.add_argument('--from-file', nargs='*', default=[])
+    rs.add_argument('--reason', required=True)
+    rs.add_argument('--version', default=None)
     s = sub.add_parser('status'); s.add_argument('--catalog', required=True)
     t = sub.add_parser('todo')
     t.add_argument('--catalog', required=True)
@@ -552,6 +806,7 @@ def main():
     t.add_argument('--kind', default='connectivity', choices=['content', 'connectivity'])
     args = ap.parse_args()
     {'migrate': migrate, 'export': export, 'verify': verify, 'retire': retire,
+     'update': update, 'measure': measure, 'restore': restore, 'exclude': exclude,
      'status': status, 'todo': todo}[args.cmd](args)
 
 
