@@ -82,6 +82,7 @@ import com.github.mytv.android.mcp.RemoteControlHandler
 import com.github.mytv.android.ui.material.OutlineText
 import com.github.mytv.android.ui.material.PopupContent
 import com.github.mytv.android.ui.material.Snackbar
+import com.github.mytv.android.ui.material.SnackbarContent
 import com.github.mytv.android.ui.material.SnackbarType
 import com.github.mytv.android.ui.material.Visibility
 import com.github.mytv.android.ui.material.popupable
@@ -1849,24 +1850,15 @@ fun MainContent(
 
         if (IdlePlaybackSleepGuard.idleSleepWarningActive) {
             Box(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 48.dp, vertical = 48.dp),
                 contentAlignment = Alignment.TopCenter,
             ) {
-                Box(
-                    modifier = Modifier
-                        .padding(top = 36.dp)
-                        .background(
-                            color = Color(0xEBF4F6FA),
-                            shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
-                        )
-                        .padding(horizontal = 24.dp, vertical = 14.dp),
-                ) {
-                    androidx.compose.material3.Text(
-                        text = "已连续播放同一频道超过 ${IdlePlaybackSleepGuard.formatDurationLabel(idleSleepMinutes)} 且无操作，即将自动息屏；按任意键继续观看",
-                        color = Color(0xFF1F2430),
-                        style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
-                    )
-                }
+                SnackbarContent(
+                    text = "即将息屏，按任意键继续观看",
+                    showLeadingIcon = true,
+                )
             }
         }
     }

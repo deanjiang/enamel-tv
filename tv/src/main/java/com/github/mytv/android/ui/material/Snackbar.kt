@@ -117,7 +117,7 @@ fun SnackbarUI(
 }
 
 @Composable
-private fun SnackbarContent(
+internal fun SnackbarContent(
     modifier: Modifier = Modifier,
     text: String,
     showLeadingIcon: Boolean = true,
