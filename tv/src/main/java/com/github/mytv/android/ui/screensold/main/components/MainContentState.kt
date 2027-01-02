@@ -690,22 +690,7 @@ class MainContentState(
 
             val lineList = _currentChannel.lineList
             triedLineIndicesForCurrentChannel.add(_currentChannelLineIdx)
-            // 融合频道：跳过声音一路在用的地址；自动换的线路不写回融合频道
-            val audioLineUrl = fusionSession?.audioLine?.url
-            val rankedCandidates = if (AppStores.initialized) {
-                AppStores.perfStats.rankAvailableLineIndices(
-                    lineList = lineList,
-                    disabledUrlList = settingsViewModel.iptvChannelLineDisabledUrlList,
-                    playableUrlList = settingsViewModel.iptvChannelLinePlayableUrlList,
-                    playableHostList = settingsViewModel.iptvChannelLinePlayableHostList,
-                )
-            } else {
-                lineList.indices.filter { lineList[it].url !in settingsViewModel.iptvChannelLineDisabledUrlList }
-            }
-            val nextLineIdx = rankedCandidates.firstOrNull { idx ->
-                idx !in triedLineIndicesForCurrentChannel &&
-                    lineList[idx].url != audioLineUrl
-            }
+            val nextLineIdx = findNextHealthyLineIndex(lineList)
             if (nextLineIdx != null) {
                 log.i("线路故障自动切换（按运行态评分排序）: ${_currentChannel.name} #${_currentChannelLineIdx + 1} -> #${nextLineIdx + 1}")
                 changeCurrentChannel(
@@ -738,11 +723,17 @@ class MainContentState(
             }
             interruptReloadAttempts++
             lastInterruptReloadAtMs = now
+            // 若同线路已反复中断/短循环，优先切到下一条健康线路而非死循环重播当前线路
+            val nextLineIdx = if (interruptReloadAttempts >= 2) {
+                triedLineIndicesForCurrentChannel.add(_currentChannelLineIdx)
+                findNextHealthyLineIndex(_currentChannel.lineList)
+            } else null
             changeCurrentChannel(
                 _currentChannel,
-                _currentChannelLineIdx,
+                nextLineIdx ?: _currentChannelLineIdx,
                 _currentPlaybackEpgProgramme,
                 persistFusionLine = false,
+                fromAutoFailover = true,
             )
         }
 
@@ -1408,6 +1399,24 @@ class MainContentState(
             )
         }
         return lineList.indices.filter { lineList[it].url !in settingsViewModel.iptvChannelLineDisabledUrlList }
+    }
+
+    private fun findNextHealthyLineIndex(lineList: List<ChannelLine>): Int? {
+        val audioLineUrl = fusionSession?.audioLine?.url
+        val rankedCandidates = if (AppStores.initialized) {
+            AppStores.perfStats.rankAvailableLineIndices(
+                lineList = lineList,
+                disabledUrlList = settingsViewModel.iptvChannelLineDisabledUrlList,
+                playableUrlList = settingsViewModel.iptvChannelLinePlayableUrlList,
+                playableHostList = settingsViewModel.iptvChannelLinePlayableHostList,
+            )
+        } else {
+            lineList.indices.filter { lineList[it].url !in settingsViewModel.iptvChannelLineDisabledUrlList }
+        }
+        return rankedCandidates.firstOrNull { idx ->
+            idx !in triedLineIndicesForCurrentChannel &&
+                lineList[idx].url != audioLineUrl
+        }
     }
 
     /** 信息栏展示用的 (当前可用线路序号 1-based, 可用线路总数) */
