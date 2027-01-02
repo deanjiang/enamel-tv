@@ -455,6 +455,7 @@ fun ClassicChannelScreen(
     var groupEdgeFocusSeq by remember { mutableIntStateOf(0) }
     var groupEdgeFocusRequest by remember { mutableStateOf<Pair<Boolean, Int>?>(null) }
     val settingsBtnFocusRequester = remember { FocusRequester() }
+    val updateViewModel = updateVM
     var focusedRealChannelIndex by remember {
         mutableIntStateOf(
             flattenedCatalog.channels.indexOfFirst { it.name == initialFocusedChannel.name }.coerceAtLeast(0)
@@ -606,81 +607,96 @@ fun ClassicChannelScreen(
                     )
                 },
             ) {
-                ClassicChannelGroupItemList(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .fillMaxHeight()
-                        .focusProperties {
-                            onExit = {
-                                val direction = requestedFocusDirection
-                                when {
-                                    !sourceListVisible && direction == FocusDirection.Left && showSourceListFeature -> {
-                                        sourceListVisible = true
-                                        cancelFocusChange()
+                Column(modifier = Modifier.fillMaxSize()) {
+                    ClassicChannelGroupItemList(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .focusProperties {
+                                onExit = {
+                                    val direction = requestedFocusDirection
+                                    when {
+                                        !sourceListVisible && direction == FocusDirection.Left && showSourceListFeature -> {
+                                            sourceListVisible = true
+                                            cancelFocusChange()
+                                        }
+                                        direction == FocusDirection.Left && !showSourceListFeature -> {
+                                            cancelFocusChange()
+                                        }
+                                        sourceListVisible && direction == FocusDirection.Right -> {
+                                            sourceListVisible = false
+                                            cancelFocusChange()
+                                        }
+                                        else -> {
+                                        }
                                     }
-                                    direction == FocusDirection.Left && !showSourceListFeature -> {
-                                        cancelFocusChange()
-                                    }
-                                    sourceListVisible && direction == FocusDirection.Right -> {
-                                        sourceListVisible = false
-                                        cancelFocusChange()
-                                    }
-                                    else -> {
-                                    }
+                                }
+                            },
+                        channelSourceProvider = { previewIptvSource },
+                        channelGroupListProvider = {
+                            if (previewIptvSource == currentIptvSourceProvider()) {
+                                currentSourceGroups
+                            } else {
+                                previewChannelGroupList
+                            }
+                        },
+                        initialChannelGroupProvider = { focusedChannelGroup },
+                        activeChannelGroupProvider = { playingChannelGroup },
+                        isGroupSelectionActiveProvider = { true },
+                        onChannelGroupFocused = { group ->
+                            regionSettingsOpen = false
+                            regionSettingsFocusPending = false
+                            channelListInitialFocusPending = false
+                            if (Configs.iptvChannelGroupEncrypted && group.name.matches(ENCRYPTED_GROUP_REGEX)) {
+                                pendingGroup = group
+                                showPasswordDialog = true
+                            } else if (group != focusedChannelGroup) {
+                                // 在左侧分组栏主动上下切换了不同分组时，右侧频道列表平滑预览到该分组第一个频道
+                                jumpToGroupFirstChannel(group, requestFocus = false)
+                                if (previewIptvSource == currentIptvSourceProvider()) {
+                                    onChannelFavoriteListVisibleChange(group == ClassicPanelScreenFavoriteChannelGroup)
+                                    onChannelHistoryListVisibleChange(group == ClassicPanelScreenHistoryChannelGroup)
                                 }
                             }
                         },
-                    channelSourceProvider = { previewIptvSource },
-                    channelGroupListProvider = {
-                        if (previewIptvSource == currentIptvSourceProvider()) {
-                            currentSourceGroups
-                        } else {
-                            previewChannelGroupList
-                        }
-                    },
-                    initialChannelGroupProvider = { focusedChannelGroup },
-                    activeChannelGroupProvider = { playingChannelGroup },
-                    isGroupSelectionActiveProvider = { true },
-                    onChannelGroupFocused = { group ->
-                        regionSettingsOpen = false
-                        regionSettingsFocusPending = false
-                        channelListInitialFocusPending = false
-                        if (Configs.iptvChannelGroupEncrypted && group.name.matches(ENCRYPTED_GROUP_REGEX)) {
-                            pendingGroup = group
-                            showPasswordDialog = true
-                        } else if (group != focusedChannelGroup) {
-                            // 在左侧分组栏主动上下切换了不同分组时，右侧频道列表平滑预览到该分组第一个频道
-                            jumpToGroupFirstChannel(group, requestFocus = false)
-                            if (previewIptvSource == currentIptvSourceProvider()) {
-                                onChannelFavoriteListVisibleChange(group == ClassicPanelScreenFavoriteChannelGroup)
-                                onChannelHistoryListVisibleChange(group == ClassicPanelScreenHistoryChannelGroup)
+                        onChannelGroupSelected = { group ->
+                            regionSettingsOpen = false
+                            regionSettingsFocusPending = false
+                            if (!Configs.iptvChannelGroupEncrypted || !group.name.matches(ENCRYPTED_GROUP_REGEX)) {
+                                // 用户主动点击分组：立即跳转到该分组对应的第一个频道并聚焦（浅槽仍保持在正在播放频道所属分组）
+                                jumpToGroupFirstChannel(group, requestFocus = true)
+                                if (previewIptvSource == currentIptvSourceProvider()) {
+                                    onChannelFavoriteListVisibleChange(group == ClassicPanelScreenFavoriteChannelGroup)
+                                    onChannelHistoryListVisibleChange(group == ClassicPanelScreenHistoryChannelGroup)
+                                }
                             }
-                        }
-                    },
-                    onChannelGroupSelected = { group ->
-                        regionSettingsOpen = false
-                        regionSettingsFocusPending = false
-                        if (!Configs.iptvChannelGroupEncrypted || !group.name.matches(ENCRYPTED_GROUP_REGEX)) {
-                            // 用户主动点击分组：立即跳转到该分组对应的第一个频道并聚焦（浅槽仍保持在正在播放频道所属分组）
-                            jumpToGroupFirstChannel(group, requestFocus = true)
-                            if (previewIptvSource == currentIptvSourceProvider()) {
-                                onChannelFavoriteListVisibleChange(group == ClassicPanelScreenFavoriteChannelGroup)
-                                onChannelHistoryListVisibleChange(group == ClassicPanelScreenHistoryChannelGroup)
-                            }
-                        }
-                    },
-                    onMoveDownPastLast = {
-                        settingsBtnFocusRequester.tryRequestFocus()
-                    },
-                    onMoveUpPastFirst = {
-                        settingsBtnFocusRequester.tryRequestFocus()
-                    },
-                    focusEdgeRequestProvider = { groupEdgeFocusRequest },
-                    onFocusEdgeRequestConsumed = { groupEdgeFocusRequest = null },
-                    shouldRequestInitialFocusProvider = { channelGroupListInitialFocusPending },
-                    onInitialFocusRequested = { channelGroupListInitialFocusPending = false },
-                    onUserAction = { screenAutoCloseState.active() },
-                )
+                        },
+                        onMoveDownPastLast = {
+                            settingsBtnFocusRequester.tryRequestFocus()
+                        },
+                        onMoveUpPastFirst = {
+                            settingsBtnFocusRequester.tryRequestFocus()
+                        },
+                        focusEdgeRequestProvider = { groupEdgeFocusRequest },
+                        onFocusEdgeRequestConsumed = { groupEdgeFocusRequest = null },
+                        shouldRequestInitialFocusProvider = { channelGroupListInitialFocusPending },
+                        onInitialFocusRequested = { channelGroupListInitialFocusPending = false },
+                        onUserAction = { screenAutoCloseState.active() },
+                    )
+                    if (updateViewModel.isUpdateAvailable) {
+                        Text(
+                            text = "发现新版本 v${updateViewModel.latestRelease.version}，可在设置中更新",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 11.5.sp,
+                                lineHeight = 15.sp,
+                            ),
+                            color = NeuPalette.SecondaryLabel,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        )
+                    }
+                }
             }
 
             // Column 2: 区域设置 Ceramic Panel 或 频道列表 Ceramic Panel (同宽 312dp，切换零位移)
