@@ -488,10 +488,10 @@ private fun ClassicChannelItem(
                     ),
                     color = if (isSelected) NeuPalette.Accent else NeuPalette.TertiaryLabel,
                     maxLines = 1,
-                    modifier = Modifier.width(22.dp),
+                    modifier = Modifier.width(30.dp),
                 )
             } else {
-                Spacer(modifier = Modifier.width(22.dp))
+                Spacer(modifier = Modifier.width(30.dp))
             }
         }
 

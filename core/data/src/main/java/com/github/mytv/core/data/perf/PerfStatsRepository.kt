@@ -48,11 +48,12 @@ class PerfStatsRepository(
 
     suspend fun refreshFromDb() {
         runCatching {
+            val nowMs = System.currentTimeMillis()
             val urls = dao.getAllUrlPerfStats()
             val watches = dao.getAllChannelWatchStats()
             urlStatsCache.clear()
             for (u in urls) {
-                urlStatsCache[u.url] = u.copy(qualityScore = UrlQualityScorer.score(u))
+                urlStatsCache[u.url] = u.copy(qualityScore = UrlQualityScorer.score(u, nowMs))
             }
             watchStatsCache.clear()
             for (w in watches) watchStatsCache[w.channelName] = w
@@ -246,16 +247,19 @@ class PerfStatsRepository(
         }
     }
 
-    /** 实播阶段性稳定性统计：记录每分钟卡顿秒数、实测码率（kbps）与实播分辨率 */
+    /** 实播阶段性稳定性统计：记录每分钟卡顿秒数、实测码率（kbps）、实播分辨率，并按采样时间跨度折算权重 */
     fun recordPlaybackStabilityAsync(
         url: String,
         stutterSecPerMin: Double,
         bitrateKbps: Double? = null,
         videoWidth: Int? = null,
         videoHeight: Int? = null,
+        windowDurationMs: Long = 25_000L,
         nowMs: Long = System.currentTimeMillis(),
     ) {
         if (url.isBlank()) return
+        // 5 分钟连续播放折算为基准权重 1.0，25 秒周期采样仅占 ~0.083，避免高频刷新冲掉历史基线
+        val weight = (windowDurationMs.toDouble() / 300_000.0).coerceIn(0.05, 3.0)
         ioScope.launch {
             updateUrlStatLocked(
                 url = url,
@@ -263,9 +267,11 @@ class PerfStatsRepository(
                 nowMs = nowMs,
                 speedKbps = bitrateKbps?.takeIf { it in 50.0..50_000.0 },
                 stutterSecPerMin = stutterSecPerMin.coerceAtLeast(0.0),
+                success = stutterSecPerMin < 2.0,
                 isPlayback = true,
                 videoWidth = videoWidth,
                 videoHeight = videoHeight,
+                sampleWeight = weight,
             )
         }
     }
@@ -345,6 +351,7 @@ class PerfStatsRepository(
         errorMessage: String? = null,
         videoWidth: Int? = null,
         videoHeight: Int? = null,
+        sampleWeight: Double = 1.0,
     ): UrlPerfStatsEntity? = writeMutex.withLock {
         runCatching {
             val prev = dao.getUrlPerfStat(url) ?: urlStatsCache[url]
@@ -362,6 +369,7 @@ class PerfStatsRepository(
                 errorMessage = errorMessage,
                 videoWidth = videoWidth,
                 videoHeight = videoHeight,
+                sampleWeight = sampleWeight,
             )
             dao.upsertUrlPerfStat(updated)
             urlStatsCache[url] = updated

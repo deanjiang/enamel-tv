@@ -364,4 +364,65 @@ class TimeDecayedMathTest {
         )
         assertTrue("350kbps speed should be POOR (<35), was ${crawlSpeed.qualityScore}", crawlSpeed.qualityScore < 35.0)
     }
+
+    @Test
+    fun `dual-timescale mean drifts toward slow baseline over time T without new samples`() {
+        // 先建立较差的长期基线（21天慢衰减均值为高卡顿/慢速）
+        var entity: UrlPerfStatsEntity? = null
+        repeat(4) { i ->
+            entity = UrlQualityScorer.applySample(
+                existing = entity,
+                url = "http://cdn.test/drift.m3u8",
+                urlType = UrlPerfStatsEntity.TYPE_STREAM,
+                nowMs = baseTimeMs + i * TimeDecayedMath.DAY_MS,
+                latencyMs = 2200L,
+                speedKbps = 1200.0,
+                stutterSecPerMin = 4.0,
+                success = true,
+                isPlayback = true,
+                videoWidth = 1920,
+                videoHeight = 1080,
+                sampleWeight = 1.0,
+            )
+        }
+        // 今天突然一次短时 25s 表现极好（权重 25s/300s = 0.083），不会立刻冲掉多天历史
+        val day5 = baseTimeMs + 5 * TimeDecayedMath.DAY_MS
+        val afterGood = UrlQualityScorer.applySample(
+            existing = entity,
+            url = "http://cdn.test/drift.m3u8",
+            urlType = UrlPerfStatsEntity.TYPE_STREAM,
+            nowMs = day5,
+            latencyMs = 450L,
+            speedKbps = 7000.0,
+            stutterSecPerMin = 0.0,
+            success = true,
+            isPlayback = true,
+            videoWidth = 1920,
+            videoHeight = 1080,
+            sampleWeight = 25_000.0 / 300_000.0,
+        )
+        // 若连续看好几分钟（多组权重），fastMean 迅速提升并超过 slowMean；
+        // 之后若过 10 天不再测，随着快权重衰减，不同计算时间 T 算出的分数会向长期基线回落
+        var boosted = afterGood
+        repeat(6) { k ->
+            boosted = UrlQualityScorer.applySample(
+                existing = boosted,
+                url = boosted.url,
+                urlType = UrlPerfStatsEntity.TYPE_STREAM,
+                nowMs = day5 + (k + 1) * 60_000L,
+                latencyMs = 450L,
+                speedKbps = 7000.0,
+                stutterSecPerMin = 0.0,
+                success = true,
+                isPlayback = true,
+                sampleWeight = 0.5,
+            )
+        }
+        val scoreRightNow = UrlQualityScorer.score(boosted, nowMs = day5 + 7 * 60_000L)
+        val scoreTenDaysLater = UrlQualityScorer.score(boosted, nowMs = day5 + 10 * TimeDecayedMath.DAY_MS)
+        assertTrue(
+            "Score at T+10d ($scoreTenDaysLater) should drift below immediate score ($scoreRightNow) toward slow baseline",
+            scoreTenDaysLater < scoreRightNow,
+        )
+    }
 }

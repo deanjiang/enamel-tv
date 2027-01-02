@@ -26,8 +26,15 @@ object TimeDecayedMath {
     const val HOUR_MS: Long = 3_600_000L
     const val DAY_MS: Long = 24L * HOUR_MS
 
-    /** URL 性能半衰期：7 天（近期表现权重大，出差一个月回来新测一次即可迅速刷新） */
-    const val PERF_HALF_LIFE_MS: Double = 7.0 * DAY_MS
+    /** URL 性能快衰减半衰期：2.5 天（对近期实测敏感） */
+    const val FAST_HALF_LIFE_MS: Double = 2.5 * DAY_MS
+    const val PERF_HALF_LIFE_MS: Double = FAST_HALF_LIFE_MS
+
+    /** URL 性能慢衰减半衰期：21 天（长期历史基线，受短期波动影响小） */
+    const val SLOW_HALF_LIFE_MS: Double = 21.0 * DAY_MS
+
+    /** 长期基线融合权重：随时间推移快权重衰减后，平滑回归到长期基线 */
+    const val BASELINE_BLEND_WEIGHT: Double = 0.5
 
     /** 频道观看热度半衰期：14 天 */
     const val WATCH_HALF_LIFE_DAYS: Double = 14.0
@@ -144,35 +151,53 @@ object UrlQualityScorer {
         return entity.availWSum > 1e-9 && entity.qualityScore <= QUARANTINE_SCORE_THRESHOLD
     }
 
-    fun p90LatencyMs(entity: UrlPerfStatsEntity): Double? {
-        if (entity.latencyLogWSum <= 1e-9) return null
-        return TimeDecayedMath.DecayedMetric(
-            wSum = entity.latencyLogWSum,
-            mean = entity.latencyLogMean,
-            variance = entity.latencyLogVar,
+    private fun effectiveMean(
+        fastWSum: Double,
+        fastMean: Double,
+        slowWSum: Double,
+        slowMean: Double,
+        lastUpdatedMs: Long,
+        nowMs: Long,
+    ): Double? {
+        if (fastWSum <= 1e-9 || lastUpdatedMs <= 0L) return null
+        val dt = (nowMs - lastUpdatedMs).coerceAtLeast(0L).toDouble()
+        val wEff = fastWSum * 2.0.pow(-dt / TimeDecayedMath.FAST_HALF_LIFE_MS)
+        if (slowWSum <= 1e-9) return fastMean
+        return (wEff * fastMean + TimeDecayedMath.BASELINE_BLEND_WEIGHT * slowMean) /
+            (wEff + TimeDecayedMath.BASELINE_BLEND_WEIGHT)
+    }
+
+    fun p90LatencyMs(entity: UrlPerfStatsEntity, nowMs: Long = System.currentTimeMillis()): Double? {
+        val effLog = effectiveMean(
+            fastWSum = entity.latencyLogWSum,
+            fastMean = entity.latencyLogMean,
+            slowWSum = entity.latencySlowWSum,
+            slowMean = entity.latencySlowMean,
             lastUpdatedMs = entity.latencyUpdatedMs,
-        ).p90LogNormal()
+            nowMs = nowMs,
+        ) ?: return null
+        return exp(effLog)
     }
 
-    fun p10SpeedKbps(entity: UrlPerfStatsEntity): Double? {
-        if (entity.speedWSum <= 1e-9) return null
-        return TimeDecayedMath.DecayedMetric(
-            wSum = entity.speedWSum,
-            mean = entity.speedMeanKbps,
-            variance = entity.speedVarKbps,
+    fun p10SpeedKbps(entity: UrlPerfStatsEntity, nowMs: Long = System.currentTimeMillis()): Double? =
+        effectiveMean(
+            fastWSum = entity.speedWSum,
+            fastMean = entity.speedMeanKbps,
+            slowWSum = entity.speedSlowWSum,
+            slowMean = entity.speedSlowMeanKbps,
             lastUpdatedMs = entity.speedUpdatedMs,
-        ).p10Lower()
-    }
+            nowMs = nowMs,
+        )?.coerceAtLeast(0.0)
 
-    fun p90StutterSecPerMin(entity: UrlPerfStatsEntity): Double? {
-        if (entity.stutterWSum <= 1e-9) return null
-        return TimeDecayedMath.DecayedMetric(
-            wSum = entity.stutterWSum,
-            mean = entity.stutterMeanSecPerMin,
-            variance = entity.stutterVarSecPerMin,
+    fun p90StutterSecPerMin(entity: UrlPerfStatsEntity, nowMs: Long = System.currentTimeMillis()): Double? =
+        effectiveMean(
+            fastWSum = entity.stutterWSum,
+            fastMean = entity.stutterMeanSecPerMin,
+            slowWSum = entity.stutterSlowWSum,
+            slowMean = entity.stutterSlowMeanSecPerMin,
             lastUpdatedMs = entity.stutterUpdatedMs,
-        ).p90Upper().coerceAtLeast(0.0)
-    }
+            nowMs = nowMs,
+        )?.coerceAtLeast(0.0)
 
     fun hasAnySample(entity: UrlPerfStatsEntity?): Boolean {
         if (entity == null) return false
@@ -195,7 +220,7 @@ object UrlQualityScorer {
         else -> 0.90
     }
 
-    fun score(entity: UrlPerfStatsEntity?): Double {
+    fun score(entity: UrlPerfStatsEntity?, nowMs: Long = System.currentTimeMillis()): Double {
         if (entity == null) return UNPROBED_SCORE
         if (!hasAnySample(entity)) return UNPROBED_SCORE
 
@@ -208,20 +233,20 @@ object UrlQualityScorer {
         val avail = if (entity.availWSum > 1e-9) entity.availMean.coerceIn(0.0, 1.0) else 0.85
         val availGate = avail.pow(1.25).coerceAtLeast(1e-6)
 
-        val p90Lat = p90LatencyMs(entity)
-        val fLatency = if (p90Lat != null) {
+        val effLat = p90LatencyMs(entity, nowMs)
+        val fLatency = if (effLat != null) {
             // 对数归一化后做幂次校准：<=350ms -> 1.0, 1000ms -> ~0.94, 4000ms -> ~0.42, >=5500ms -> 0.22
-            val clamped = p90Lat.coerceIn(350.0, 5500.0)
+            val clamped = effLat.coerceIn(350.0, 5500.0)
             val x = (ln(clamped) - ln(350.0)) / (ln(5500.0) - ln(350.0))
             (1.0 - 0.78 * x.pow(2.0)).coerceIn(0.22, 1.0)
         } else {
             0.85
         }
 
-        val p10Speed = p10SpeedKbps(entity)
-        val fSpeed = if (p10Speed != null) {
+        val effSpeed = p10SpeedKbps(entity, nowMs)
+        val fSpeed = if (effSpeed != null) {
             // >=10000kbps -> 1.0, 2500kbps -> ~0.89, 800kbps -> ~0.62, <=300kbps -> 0.22
-            val clamped = p10Speed.coerceIn(300.0, 10_000.0)
+            val clamped = effSpeed.coerceIn(300.0, 10_000.0)
             val x = (ln(10_000.0) - ln(clamped)) / (ln(10_000.0) - ln(300.0))
             (1.0 - 0.78 * x.pow(1.7)).coerceIn(0.22, 1.0)
         } else {
@@ -239,10 +264,10 @@ object UrlQualityScorer {
         val logScore = if (entity.urlType == UrlPerfStatsEntity.TYPE_EPG) {
             ln(100.0) + ln(availGate) + ln(failurePenalty) + 0.85 * ln(fLatency) + 0.75 * ln(fSpeed)
         } else {
-            val p90Stutter = p90StutterSecPerMin(entity)
-            val fStutter = if (p90Stutter != null) {
+            val effStutter = p90StutterSecPerMin(entity, nowMs)
+            val fStutter = if (effStutter != null) {
                 // 0 s/min -> 1.0, 2 s/min -> 0.67, 6 s/min -> 0.30, >=10 s/min -> 0.15
-                exp(-p90Stutter / 5.0).coerceIn(0.15, 1.0)
+                exp(-effStutter / 5.0).coerceIn(0.15, 1.0)
             } else {
                 // 尚无实播卡顿记录时给偏乐观中性分，等实播逐步校准
                 0.94
@@ -271,58 +296,84 @@ object UrlQualityScorer {
         errorMessage: String? = null,
         videoWidth: Int? = null,
         videoHeight: Int? = null,
+        sampleWeight: Double = 1.0,
     ): UrlPerfStatsEntity {
         val base = existing ?: UrlPerfStatsEntity(url = url, urlType = urlType)
         var next = base.copy(urlType = urlType)
+        val w = sampleWeight.coerceIn(0.05, 3.0)
         if (videoWidth != null && videoWidth > 0 && videoHeight != null && videoHeight > 0) {
             next = next.copy(videoWidth = videoWidth, videoHeight = videoHeight)
         }
 
         if (latencyMs != null && latencyMs > 0L) {
             val logLat = ln(latencyMs.coerceIn(5L, 60_000L).toDouble())
-            val m = TimeDecayedMath.DecayedMetric(
+            val fast = TimeDecayedMath.DecayedMetric(
                 wSum = next.latencyLogWSum,
                 mean = next.latencyLogMean,
-                variance = next.latencyLogVar,
+                variance = 0.0,
                 lastUpdatedMs = next.latencyUpdatedMs,
-            ).update(logLat, nowMs)
+            ).update(logLat, nowMs, TimeDecayedMath.FAST_HALF_LIFE_MS, w)
+            val slow = TimeDecayedMath.DecayedMetric(
+                wSum = next.latencySlowWSum.takeIf { it > 1e-9 } ?: next.latencyLogWSum,
+                mean = if (next.latencySlowWSum > 1e-9) next.latencySlowMean else next.latencyLogMean,
+                variance = 0.0,
+                lastUpdatedMs = next.latencyUpdatedMs,
+            ).update(logLat, nowMs, TimeDecayedMath.SLOW_HALF_LIFE_MS, w)
             next = next.copy(
-                latencyLogWSum = m.wSum,
-                latencyLogMean = m.mean,
-                latencyLogVar = m.variance,
-                latencyUpdatedMs = m.lastUpdatedMs,
+                latencyLogWSum = fast.wSum,
+                latencyLogMean = fast.mean,
+                latencyLogVar = 0.0,
+                latencySlowWSum = slow.wSum,
+                latencySlowMean = slow.mean,
+                latencyUpdatedMs = fast.lastUpdatedMs,
             )
         }
 
         if (speedKbps != null && speedKbps > 0.0 && speedKbps.isFinite()) {
             val cappedSpeed = speedKbps.coerceIn(10.0, 50_000.0)
-            val m = TimeDecayedMath.DecayedMetric(
+            val fast = TimeDecayedMath.DecayedMetric(
                 wSum = next.speedWSum,
                 mean = next.speedMeanKbps,
-                variance = next.speedVarKbps,
+                variance = 0.0,
                 lastUpdatedMs = next.speedUpdatedMs,
-            ).update(cappedSpeed, nowMs)
+            ).update(cappedSpeed, nowMs, TimeDecayedMath.FAST_HALF_LIFE_MS, w)
+            val slow = TimeDecayedMath.DecayedMetric(
+                wSum = next.speedSlowWSum.takeIf { it > 1e-9 } ?: next.speedWSum,
+                mean = if (next.speedSlowWSum > 1e-9) next.speedSlowMeanKbps else next.speedMeanKbps,
+                variance = 0.0,
+                lastUpdatedMs = next.speedUpdatedMs,
+            ).update(cappedSpeed, nowMs, TimeDecayedMath.SLOW_HALF_LIFE_MS, w)
             next = next.copy(
-                speedWSum = m.wSum,
-                speedMeanKbps = m.mean,
-                speedVarKbps = m.variance,
-                speedUpdatedMs = m.lastUpdatedMs,
+                speedWSum = fast.wSum,
+                speedMeanKbps = fast.mean,
+                speedVarKbps = 0.0,
+                speedSlowWSum = slow.wSum,
+                speedSlowMeanKbps = slow.mean,
+                speedUpdatedMs = fast.lastUpdatedMs,
             )
         }
 
         if (stutterSecPerMin != null && stutterSecPerMin >= 0.0 && stutterSecPerMin.isFinite()) {
             val cappedStutter = stutterSecPerMin.coerceIn(0.0, 60.0)
-            val m = TimeDecayedMath.DecayedMetric(
+            val fast = TimeDecayedMath.DecayedMetric(
                 wSum = next.stutterWSum,
                 mean = next.stutterMeanSecPerMin,
-                variance = next.stutterVarSecPerMin,
+                variance = 0.0,
                 lastUpdatedMs = next.stutterUpdatedMs,
-            ).update(cappedStutter, nowMs)
+            ).update(cappedStutter, nowMs, TimeDecayedMath.FAST_HALF_LIFE_MS, w)
+            val slow = TimeDecayedMath.DecayedMetric(
+                wSum = next.stutterSlowWSum.takeIf { it > 1e-9 } ?: next.stutterWSum,
+                mean = if (next.stutterSlowWSum > 1e-9) next.stutterSlowMeanSecPerMin else next.stutterMeanSecPerMin,
+                variance = 0.0,
+                lastUpdatedMs = next.stutterUpdatedMs,
+            ).update(cappedStutter, nowMs, TimeDecayedMath.SLOW_HALF_LIFE_MS, w)
             next = next.copy(
-                stutterWSum = m.wSum,
-                stutterMeanSecPerMin = m.mean,
-                stutterVarSecPerMin = m.variance,
-                stutterUpdatedMs = m.lastUpdatedMs,
+                stutterWSum = fast.wSum,
+                stutterMeanSecPerMin = fast.mean,
+                stutterVarSecPerMin = 0.0,
+                stutterSlowWSum = slow.wSum,
+                stutterSlowMeanSecPerMin = slow.mean,
+                stutterUpdatedMs = fast.lastUpdatedMs,
             )
         }
 
@@ -332,7 +383,7 @@ object UrlQualityScorer {
                 mean = next.availMean,
                 variance = 0.0,
                 lastUpdatedMs = next.availUpdatedMs,
-            ).update(if (success) 1.0 else 0.0, nowMs)
+            ).update(if (success) 1.0 else 0.0, nowMs, TimeDecayedMath.FAST_HALF_LIFE_MS, w)
             next = next.copy(
                 availWSum = m.wSum,
                 availMean = m.mean,
@@ -345,7 +396,7 @@ object UrlQualityScorer {
         if (isProbe) next = next.copy(lastProbedAtMs = nowMs)
         if (isPlayback) next = next.copy(lastPlayedAtMs = nowMs)
 
-        return next.copy(qualityScore = score(next))
+        return next.copy(qualityScore = score(next, nowMs))
     }
 }
 

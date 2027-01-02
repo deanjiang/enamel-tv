@@ -35,7 +35,7 @@ import com.github.mytv.core.data.local.entities.UrlPerfStatsEntity
         ChannelWatchStatsEntity::class,
         UrlPerfStatsEntity::class,
     ],
-    version = 4,
+    version = 5,
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
@@ -101,6 +101,28 @@ abstract class AppDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE url_perf_stats ADD COLUMN videoWidth INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE url_perf_stats ADD COLUMN videoHeight INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE url_perf_stats ADD COLUMN latencySlowWSum REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE url_perf_stats ADD COLUMN latencySlowMean REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE url_perf_stats ADD COLUMN speedSlowWSum REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE url_perf_stats ADD COLUMN speedSlowMeanKbps REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE url_perf_stats ADD COLUMN stutterSlowWSum REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE url_perf_stats ADD COLUMN stutterSlowMeanSecPerMin REAL NOT NULL DEFAULT 0.0")
+                db.execSQL(
+                    """
+                    UPDATE url_perf_stats SET
+                        latencySlowWSum = latencyLogWSum,
+                        latencySlowMean = latencyLogMean,
+                        speedSlowWSum = speedWSum,
+                        speedSlowMeanKbps = speedMeanKbps,
+                        stutterSlowWSum = stutterWSum,
+                        stutterSlowMeanSecPerMin = stutterMeanSecPerMin
+                    """.trimIndent()
+                )
             }
         }
     }

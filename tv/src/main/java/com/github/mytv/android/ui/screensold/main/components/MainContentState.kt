@@ -323,7 +323,20 @@ class MainContentState(
     private var telemetryStabilityCursorElapsedMs: Long = 0L
     private var telemetryRebufferStartElapsedMs: Long = 0L
     private var telemetryAccumulatedRebufferMs: Long = 0L
+    private var telemetryTickerJob: kotlinx.coroutines.Job? = null
     private val triedLineIndicesForCurrentChannel = HashSet<Int>()
+
+    private fun startTelemetryTicker() {
+        telemetryTickerJob?.cancel()
+        telemetryTickerJob = coroutineScope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(25_000L)
+                if (!_isZappingChannel && !_overlayPausedVideo && telemetryReadyElapsedMs > 0L) {
+                    flushPlaybackTelemetry()
+                }
+            }
+        }
+    }
 
     /** 把当前观看会话的热度与卡顿稳定性增量冲刷到 Room（换台或退回桌面时调用） */
     fun flushPlaybackTelemetry() {
@@ -357,6 +370,7 @@ class MainContentState(
                     bitrateKbps = bitrateKbps,
                     videoWidth = vMeta?.width,
                     videoHeight = vMeta?.height,
+                    windowDurationMs = stabDeltaMs,
                 )
                 telemetryAccumulatedRebufferMs = 0L
                 telemetryStabilityCursorElapsedMs = nowElapsed
@@ -366,6 +380,8 @@ class MainContentState(
 
     /** 退回桌面/息屏时冲刷并暂停遥测计时，避免把待机或桌面停留时长误计入观看时长或卡顿时长 */
     fun pausePlaybackTelemetry() {
+        telemetryTickerJob?.cancel()
+        telemetryTickerJob = null
         flushPlaybackTelemetry()
         telemetryReadyElapsedMs = 0L
         telemetryWatchCursorElapsedMs = 0L
@@ -384,10 +400,13 @@ class MainContentState(
             telemetryStabilityCursorElapsedMs = nowElapsed
             telemetryRebufferStartElapsedMs = 0L
             telemetryAccumulatedRebufferMs = 0L
+            startTelemetryTicker()
         }
     }
 
     private fun startPlaybackTelemetrySession(channelName: String, url: String) {
+        telemetryTickerJob?.cancel()
+        telemetryTickerJob = null
         val nowElapsed = android.os.SystemClock.elapsedRealtime()
         telemetryChannelName = channelName
         telemetryUrl = url
@@ -673,6 +692,7 @@ class MainContentState(
                 if (AppStores.initialized) {
                     AppStores.perfStats.recordPlaybackReadyAsync(currentChannelLine.url, startupMs)
                 }
+                startTelemetryTicker()
             }
             // IJK 关掉了 packet-buffering、不上报缓冲起止（RTSP 直播/回看走 IJK），
             // 只靠 onIsBuffering(false) 收不起换台信息条，就绪后也安排收起
